@@ -53,6 +53,8 @@ export interface ElementDescriptor {
   frameUrl?: string;
   /** Index among the page's frames sharing `frameUrl` (absent = the first). */
   frameIndex?: number;
+  /** Live frame identity for viewport-only actions. */
+  frameId?: number;
   /** Anchor href, when present — used by the destructive-control classifier. */
   href?: string;
   /** Owning form's action target. */
@@ -87,6 +89,7 @@ export interface FieldDescriptor {
   selector: string;
   fp: string;
   inViewport?: boolean;
+  frameId?: number;
   kind:
     | 'text'
     | 'email'

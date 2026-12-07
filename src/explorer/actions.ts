@@ -16,7 +16,7 @@ import { classifyControl } from '../guardrails/destructive';
 import { navigationBlockedPatterns } from '../guardrails/fence';
 import type { SignalRecorder } from '../detectors/recorder';
 import { addCanary, type DetectorState } from '../detectors/page-checks';
-import { findFrame, locate } from './discover';
+import { controlRoot } from './discover';
 import { fillAndSubmit, formIsUnsafe } from './form-runner';
 import { FUZZ_KEYS, fuzzValue, numericFuzzValue } from './fuzz';
 import { assertUncovered } from './hit-test';
@@ -337,7 +337,12 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
     fp: plan.el?.fp,
   };
 
-  const loc = plan.el ? locate(page, plan.el.selector, plan.el.frameUrl, plan.el.frameIndex) : null;
+  const root = controlRoot(page, plan.el, viewportOnly);
+  if (!root) {
+    result.value = 'skipped: target frame is no longer available';
+    return result;
+  }
+  const loc = plan.el ? root.locator(plan.el.selector).first() : null;
 
   await withDeadline(
     (async () => {
@@ -433,13 +438,7 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
             } else {
               // Custom ARIA combobox/listbox: open it, then click a visible option
               // (often portal-rendered at the document root).
-              const frameUrl = plan.el?.frameUrl;
-              const menuRoot =
-                viewportOnly && frameUrl ? findFrame(page, frameUrl, plan.el?.frameIndex) : page;
-              if (!menuRoot) {
-                result.value = 'skipped: menu frame is no longer available';
-                break;
-              }
+              const menuRoot = viewportOnly ? root : page;
               await loc.click(pointer);
               const popupSelector = viewportOnly
                 ? await loc

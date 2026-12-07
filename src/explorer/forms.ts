@@ -89,6 +89,7 @@ function toField(el: ElementDescriptor): FieldDescriptor | null {
     formKey: el.formKey || 'page',
     frameUrl: el.frameUrl,
     frameIndex: el.frameIndex,
+    ...(el.frameId === undefined ? {} : { frameId: el.frameId }),
   };
 }
 

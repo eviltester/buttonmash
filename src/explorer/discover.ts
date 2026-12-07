@@ -57,6 +57,7 @@ function collect(
   hasViewportHitPoint?: (control: Element) => boolean,
 ): Collected {
   const { selector, framePrefix, viewportOnly } = arg;
+  const formKeyPrefix = viewportOnly && framePrefix ? `${framePrefix}:` : '';
 
   /** Parent in the flat tree: across a shadow root to its host. */
   const composedParent = (n: Element): Element | null =>
@@ -281,7 +282,7 @@ function collect(
         undefined,
       disabled: el.disabled === true,
       ...(hasViewportHitPoint ? { inViewport: hasViewportHitPoint(el) } : {}),
-      formKey: scopeKey(el),
+      formKey: formKeyPrefix + scopeKey(el),
       isSubmit,
       ...(isFormField
         ? {
@@ -392,6 +393,14 @@ function frameOrigin(u: string): string {
 }
 
 const MAX_FRAMES = 8;
+const frameIds = new WeakMap<Frame, number>();
+let nextFrameId = 0;
+
+function idForFrame(frame: Frame): number {
+  const id = frameIds.get(frame) ?? ++nextFrameId;
+  frameIds.set(frame, id);
+  return id;
+}
 
 function frameDepth(frame: Frame): number {
   let depth = 0;
@@ -459,12 +468,14 @@ export async function discoverElements(
   for (const f of [main, ...frames]) {
     const frameUrl = f === main ? undefined : f.url();
     const frameIndex = f === main ? 0 : sameUrlIndex(page, f);
+    const frameId = viewportOnly && f !== main ? idForFrame(f) : undefined;
     for (const r of collected.get(f) ?? []) {
       if (r.disabled) continue;
       out.push({
         ...r,
         frameUrl,
         ...(frameIndex ? { frameIndex } : {}),
+        ...(frameId === undefined ? {} : { frameId }),
         fp: elementFingerprint(r),
         structuralFp: structuralFingerprint(r),
       });
@@ -483,8 +494,22 @@ export function locate(page: Page, selector: string, frameUrl?: string, frameInd
   return page.locator(selector).first();
 }
 
-export function findFrame(page: Page, url: string, index = 0): Frame | undefined {
+function findFrame(page: Page, url: string, index = 0): Frame | undefined {
   return page.frames().filter((frame) => frame.url() === url)[index];
+}
+
+export function controlRoot(
+  page: Page,
+  control: Pick<ElementDescriptor, 'frameUrl' | 'frameIndex' | 'frameId'> | undefined,
+  viewportOnly: boolean,
+): Frame | Page | null {
+  if (!control?.frameUrl) return page;
+  const { frameUrl, frameIndex, frameId } = control;
+  if (viewportOnly && frameId !== undefined) {
+    const frame = page.frames().find((f) => frameIds.get(f) === frameId && f.url() === frameUrl);
+    return frame ?? null;
+  }
+  return findFrame(page, frameUrl, frameIndex) ?? (viewportOnly ? null : page);
 }
 
 /** Position of `frame` among the page's frames that share its URL. */

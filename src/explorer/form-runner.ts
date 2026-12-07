@@ -13,7 +13,7 @@ import type { ElementDescriptor, FieldDescriptor, FormDescriptor } from '../core
 import { classifyControl } from '../guardrails/destructive';
 import { addCanary } from '../detectors/page-checks';
 import type { ActionContext } from './actions';
-import { locate } from './discover';
+import { controlRoot } from './discover';
 import { valueForField } from './field-values';
 import { assertUncovered } from './hit-test';
 import { isControlVisible, isFocusedAndVisible } from './viewport-input';
@@ -49,7 +49,9 @@ async function fillField(
   const pointer = { timeout: t, scroll: viewportOnly ? 'none' : 'auto' } as const;
   const fieldWasOutsideViewport = viewportOnly && field.inViewport === false;
   if (fieldWasOutsideViewport) return false;
-  const loc = locate(page, field.selector, field.frameUrl, field.frameIndex);
+  const root = controlRoot(page, field, viewportOnly);
+  if (!root) return false;
+  const loc = root.locator(field.selector).first();
   const v = valueForField(ctx.runId, field, attempt);
   try {
     const fieldIsUnreachable = viewportOnly && !(await isControlVisible(loc, t));
@@ -133,7 +135,9 @@ async function invalidCount(
   const checkNativeFieldValidity = nativeFormIsInvalid === null;
   let n = 0;
   for (const f of form.fields) {
-    const loc = locate(ctx.page, f.selector, f.frameUrl, f.frameIndex);
+    const root = controlRoot(ctx.page, f, ctx.cfg.explore.viewportOnly);
+    if (!root) continue;
+    const loc = root.locator(f.selector).first();
     try {
       if ((await loc.count()) === 0) continue;
       const invalid = await loc.evaluate(
@@ -162,7 +166,11 @@ async function invalidCount(
  */
 async function pinSubmit(ctx: ActionContext, submit: ElementDescriptor): Promise<Locator | null> {
   const mark = `${ctx.runId}-${ctx.step}`;
-  const tag = await locate(ctx.page, submit.selector, submit.frameUrl, submit.frameIndex)
+  const root = controlRoot(ctx.page, submit, ctx.cfg.explore.viewportOnly);
+  if (!root) return null;
+  const tag = await root
+    .locator(submit.selector)
+    .first()
     .evaluate(
       (el, value) => {
         el.setAttribute('data-bm-submit', value);
@@ -173,7 +181,7 @@ async function pinSubmit(ctx: ActionContext, submit: ElementDescriptor): Promise
     )
     .catch(() => null);
   if (tag !== submit.tag) return null;
-  return locate(ctx.page, `[data-bm-submit="${mark}"]`, submit.frameUrl, submit.frameIndex);
+  return root.locator(`[data-bm-submit="${mark}"]`).first();
 }
 
 async function submitThroughPinnedControl(

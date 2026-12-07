@@ -94,6 +94,16 @@ const PAGES: Record<string, string> = {
     "document.getElementById('choices').hidden=false\">Choose a value</button>" +
     '<div id="choices" role="listbox" hidden>' +
     '<div role="option" onclick="parent.log(\'chosen\')">Choice</div></div>',
+  '/viewport-removed-frame':
+    '<form onsubmit="event.preventDefault(); log(\'parent submitted\')">' +
+    '<input id="title" oninput="log(\'parent field filled\')">' +
+    '<button id="save">Parent Save</button></form>' +
+    '<iframe src="/viewport-removed-frame-fields"></iframe>' +
+    '<iframe src="/viewport-removed-frame-fields"></iframe>',
+  '/viewport-removed-frame-fields':
+    '<form onsubmit="event.preventDefault(); parent.log(\'frame submitted\')">' +
+    '<input id="title" name="title" required oninput="parent.log(\'frame field filled\')">' +
+    '<button id="save">Save</button></form>',
   '/viewport-editor':
     '<form onsubmit="event.preventDefault(); log(\'submitted\')">' +
     '<div id="editor" contenteditable aria-label="Editor" aria-required="true" style="height:30px" ' +
@@ -336,6 +346,54 @@ describe('typing', () => {
 });
 
 describe('viewport-only exploration', () => {
+  it.each([
+    { remaining: 'with no iframe at its URL', keepAnotherFrame: false },
+    { remaining: 'with another iframe at its URL', keepAnotherFrame: true },
+  ])(
+    'skips clicks and forms after the target iframe is removed $remaining',
+    async ({ keepAnotherFrame }) => {
+      const page = await open('/viewport-removed-frame');
+      try {
+        const ctx = await context(page, { explore: { viewportOnly: true } });
+        const discovered = await discoverElements(page, true);
+        const forms = groupForms(discovered);
+        expect(forms).toHaveLength(3);
+        const form = forms.find(
+          ({ submit }) => submit?.frameUrl && submit.frameIndex === undefined,
+        );
+        expect(form?.submit?.inViewport).toBe(true);
+        const frames = page.locator('iframe');
+        if (keepAnotherFrame) await frames.first().evaluate((iframe) => iframe.remove());
+        else await frames.evaluateAll((frames) => frames.forEach((iframe) => iframe.remove()));
+
+        const click = await executeAction(ctx, { kind: 'click', el: form?.submit });
+        const completed = await fillAndSubmit(ctx, form!);
+        expect(await pageLog(page)).toEqual([]);
+        expect(click.value).toMatch(/^skipped:/);
+        expect(completed).toMatchObject({ abandoned: true, submitted: false, fieldsFilled: 0 });
+      } finally {
+        await page.close();
+      }
+    },
+  );
+
+  it('keeps the original iframe when the index of its URL changes', async () => {
+    const page = await open('/frames');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } });
+      const rename = (await discoverElements(page, true)).find(
+        (el) => el.name === 'Rename workspace',
+      );
+      expect(rename?.frameIndex).toBe(1);
+      await page.locator('iframe[name="a"]').evaluate((iframe) => iframe.remove());
+
+      await executeAction(ctx, { kind: 'click', el: rename });
+      expect(await pageLog(page)).toEqual(['Rename workspace']);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('skips fields covered by a parent page overlay and uses them once uncovered', async () => {
     const page = await open('/viewport-frame');
     try {
