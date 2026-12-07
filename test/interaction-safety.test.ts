@@ -69,7 +69,7 @@ const PAGES: Record<string, string> = {
     '<div style="height:150vh"></div><button onclick="log(\'bottom\')">Below the fold</button>',
   '/viewport-submit':
     '<form onsubmit="event.preventDefault(); log(\'submitted\')">' +
-    "<input required onclick=\"log('clicked input')\" oninput=\"document.getElementById('save').style.marginTop='150vh'\">" +
+    "<input required onclick=\"log('clicked input')\" oninput=\"document.getElementById('save').style.transform='translateY(150vh)'\">" +
     '<button id="save">Save</button></form>',
   '/viewport-select':
     '<div style="height:150vh"></div><select aria-label="Choose a value">' +
