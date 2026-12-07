@@ -49,6 +49,7 @@ export interface ActionContext {
   state: DetectorState;
   recorder: SignalRecorder;
   reachableFormControls?: ReadonlySet<string>;
+  noReachableControls?: boolean;
 }
 
 export interface Plan {
@@ -455,6 +456,14 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
           }
           break;
         case 'scroll':
+          if (viewportOnly && ctx.noReachableControls) {
+            const viewport = page.viewportSize();
+            if (viewport) {
+              const x = rng.intBetween(0, viewport.width - 1);
+              const y = rng.intBetween(0, viewport.height - 1);
+              await page.mouse.move(x, y);
+            }
+          }
           await page.mouse.wheel(0, rng.intBetween(-600, 1400));
           break;
         case 'resize': {

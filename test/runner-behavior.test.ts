@@ -68,6 +68,9 @@ const PAGES: Record<string, string> = {
     '<div style="height:150vh"></div><input autocomplete="cc-number"></form>',
   '/below-the-fold':
     '<h1>Controls farther down</h1><div style="height:100vh"></div><button>Reached by scrolling</button>',
+  '/inside-scroll-pane':
+    '<main style="height:320px;width:420px;overflow:auto;margin:130px auto">' +
+    '<div style="height:355px"></div><button>Reached by scrolling</button></main>',
   '/hidden-option':
     '<button role="combobox" onclick="document.getElementById(\'option\').hidden=false">Choose a value</button>' +
     '<a id="option" role="option" href="/leaf" aria-hidden="true" hidden>Unavailable option</a>',
@@ -309,22 +312,28 @@ describe('viewport-only runs', () => {
     expect(result.actions.map((action) => action.target)).toContain('One');
   });
 
-  it('keeps exploring by wheel when the viewport has no controls', async () => {
-    const result = await run('/below-the-fold', {
-      explore: {
-        viewportOnly: true,
-        forms: { enabled: false },
-        weights: { ...HOVER_ONLY, click: 100, hover: 0, scroll: 10 },
-      },
-      budget: { throttleMs: 80 },
-    });
-    const reached = result.actions.findIndex((action) => action.target === 'Reached by scrolling');
-    expect(result.actions[0]?.kind).toBe('scroll');
-    expect(reached).toBeGreaterThan(0);
-    expect(result.actions[reached]?.kind).toBe('click');
-    expect(result.actions[reached]?.error).toBeUndefined();
-    expect(result.resolvedConfig?.explore).toMatchObject({ viewportOnly: true });
-  });
+  it.each(['/below-the-fold', '/inside-scroll-pane'])(
+    'keeps exploring by wheel when the viewport has no controls at %s',
+    async (path) => {
+      const result = await run(path, {
+        explore: {
+          viewportOnly: true,
+          forms: { enabled: false },
+          weights: { ...HOVER_ONLY, click: 100, hover: 0, scroll: 10 },
+        },
+        budget: { throttleMs: 80 },
+      });
+      const reached = result.actions.findIndex(
+        (action) => action.target === 'Reached by scrolling',
+      );
+      expect(result.actions[0]?.kind).toBe('scroll');
+      expect(reached).toBeGreaterThan(0);
+      expect(result.actions[reached]).toMatchObject({ kind: 'click' });
+      expect(result.actions[reached]?.error).toBeUndefined();
+      expect(result.actions[reached]?.value).toBeUndefined();
+      expect(result.resolvedConfig?.explore).toMatchObject({ viewportOnly: true });
+    },
+  );
 });
 
 describe('a frozen renderer', () => {

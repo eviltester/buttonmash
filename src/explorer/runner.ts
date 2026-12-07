@@ -548,8 +548,9 @@ export async function runButtonmash(cfg: ResolvedConfig): Promise<RunButtonmashR
       sinceNew = newState ? 0 : sinceNew + 1;
 
       const reachable = explorer.reachable(nUrl, elements);
+      const noReachableControls = reachable.length === 0;
       const canScrollToMoreControls = viewportOnly && cfg.explore.weights.scroll > 0;
-      const shouldMoveOn = reachable.length === 0 && !canScrollToMoreControls;
+      const shouldMoveOn = noReachableControls && !canScrollToMoreControls;
       if (shouldMoveOn) {
         if (!(await moveOn())) {
           termination = crawlDone();
@@ -611,6 +612,7 @@ export async function runButtonmash(cfg: ResolvedConfig): Promise<RunButtonmashR
         state,
         recorder,
         reachableFormControls,
+        noReachableControls,
       };
 
       let navigated = false;
