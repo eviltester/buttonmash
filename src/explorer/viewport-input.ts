@@ -61,11 +61,20 @@ function hasVisibleHitPointInPage(el: Element): boolean {
     };
   }
 
+  function hitsControlAtPoint(control: Element, { x, y }: Point): boolean {
+    let hit = control.ownerDocument.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const shadowHit = hit.shadowRoot.elementFromPoint(x, y);
+      const foundDeeperHit = shadowHit !== null && shadowHit !== hit;
+      if (!foundDeeperHit) break;
+      hit = shadowHit;
+    }
+    while (hit && hit !== control) hit = composedParent(hit);
+    return hit === control;
+  }
+
   function canHitTargetAtPoint(target: Element, point: Point): boolean {
-    const root = target.getRootNode() as Document | ShadowRoot;
-    const hit = root.elementFromPoint(point.x, point.y);
-    const hitsTarget = hit !== null && (hit === target || target.contains(hit));
-    if (!hitsTarget) return false;
+    if (!hitsControlAtPoint(target, point)) return false;
 
     const view = target.ownerDocument.defaultView;
     const hasNoParentFrame = !view || view === view.parent;

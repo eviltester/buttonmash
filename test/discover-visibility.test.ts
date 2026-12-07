@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 
 import { discoverElements } from '../src/explorer/discover';
+import { isControlVisible } from '../src/explorer/viewport-input';
 
 // Chromium by default; CI's cross-browser jobs set BUTTONMASH_SMOKE_BROWSER.
 const engine = { chromium, firefox, webkit }[
@@ -39,6 +40,38 @@ async function namesOn(html: string, prepare?: (page: Page) => Promise<void>): P
 }
 
 describe('discovery visibility', () => {
+  it('checks the visible surface of controls inside a shadow root in viewport mode', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.setContent(`<!doctype html>
+        <div id="component"><span slot="label">Slotted label</span></div>
+        <div id="cover" style="position:fixed;inset:0;background:white;z-index:1" hidden></div>
+        <script>
+          document.querySelector('#component').attachShadow({mode:'open'}).innerHTML =
+            '<button aria-label="Slotted button"><slot name="label"></slot></button>' +
+            '<input placeholder="Shadow field">';
+        </script>`);
+      const button = page.getByRole('button', { name: 'Slotted button' });
+      const field = page.getByPlaceholder('Shadow field');
+      const visibleNames = async () =>
+        (await discoverElements(page, true)).filter((el) => el.inViewport).map((el) => el.name);
+
+      expect(await visibleNames()).toEqual(['Slotted button', 'Shadow field']);
+      expect(await isControlVisible(button, 2_000)).toBe(true);
+      expect(await isControlVisible(field, 2_000)).toBe(true);
+
+      await page.locator('#cover').evaluate((el: HTMLElement) => {
+        el.hidden = false;
+      });
+
+      expect(await visibleNames()).toEqual([]);
+      expect(await isControlVisible(button, 2_000)).toBe(false);
+      expect(await isControlVisible(field, 2_000)).toBe(false);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('skips controls inside a closed <details>, and finds them once it opens', async () => {
     const html =
       '<details id="more"><summary>More</summary><button>Inside</button></details>' +

@@ -89,11 +89,22 @@ function collect(arg: {
     );
   };
 
+  function hitsControlAtPoint(control: Element, x: number, y: number): boolean {
+    let hit = control.ownerDocument.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const shadowHit = hit.shadowRoot.elementFromPoint(x, y);
+      const foundDeeperHit = shadowHit !== null && shadowHit !== hit;
+      if (!foundDeeperHit) break;
+      hit = shadowHit;
+    }
+    while (hit && hit !== control) hit = hit.assignedSlot ?? composedParent(hit);
+    return hit === control;
+  }
+
   const hasViewportHitPoint = (e: Element): boolean => {
     const isNotRendered =
       e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false;
     if (isNotRendered) return false;
-    const root = e.getRootNode() as Document | ShadowRoot;
     for (const rect of e.getClientRects()) {
       const left = Math.max(0, rect.left);
       const top = Math.max(0, rect.top);
@@ -101,9 +112,7 @@ function collect(arg: {
       const bottom = Math.min(window.innerHeight, rect.bottom);
       const clippedRectIsEmpty = left >= right || top >= bottom;
       if (clippedRectIsEmpty) continue;
-      const hit = root.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-      const hitsControl = hit !== null && (hit === e || e.contains(hit));
-      if (hitsControl) return true;
+      if (hitsControlAtPoint(e, (left + right) / 2, (top + bottom) / 2)) return true;
     }
     return false;
   };
