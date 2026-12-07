@@ -101,6 +101,60 @@ describe('page checks', () => {
     expect(page.content).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { scrollTop: 300, isBlank: false },
+    { scrollTop: 0, isBlank: true },
+  ])(
+    'checks for rendered content with nested scroll offset $scrollTop',
+    async ({ scrollTop, isBlank }) => {
+      cfg.explore.viewportOnly = true;
+      const documentRoot = { getRootNode: () => ({}) };
+      const pane = { scrollTop, scrollLeft: 0, parentElement: documentRoot };
+      const button = {
+        localName: 'button',
+        parentElement: pane,
+        childNodes: [],
+        checkVisibility: () => true,
+        getBoundingClientRect: () => ({ width: 80, height: 25, right: 100, bottom: -250 }),
+      };
+      const page = {
+        evaluate: async (check: (mode: boolean) => unknown, mode: boolean) => check(mode),
+        url: () => 'https://app.test/pane',
+      } as unknown as Page;
+
+      vi.stubGlobal('document', {
+        body: { querySelectorAll: () => [button] },
+        images: [],
+        readyState: 'complete',
+        scrollingElement: documentRoot,
+        querySelectorAll: () => [],
+        querySelector: () => null,
+      });
+      vi.stubGlobal('location', { protocol: 'https:' });
+      vi.stubGlobal('scrollX', 0);
+      vi.stubGlobal('scrollY', 0);
+      vi.stubGlobal('getComputedStyle', () => ({ backgroundImage: 'none' }));
+      try {
+        await runPageChecks(
+          {
+            page,
+            recorder,
+            cfg,
+            state,
+            markBillingLive: vi.fn(),
+            customDom: [],
+            customUrl: [],
+            timeLeftMs: 10_000,
+          },
+          false,
+        );
+        expect(recorder.signals.some((signal) => signal.kind === 'blank-screen')).toBe(isBlank);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   /** A new-state check over `html` with the structural probe reporting nothing. */
   async function contentCheck(html: string): Promise<void> {
     const page = {
