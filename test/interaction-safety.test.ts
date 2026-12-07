@@ -746,6 +746,32 @@ describe('viewport-only exploration', () => {
     }
   });
 
+  it('skips a viewport pointer action when the target moves after its initial check', async () => {
+    const page = await open('/viewport');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } });
+      const target = await element(page, 'At the top');
+      const button = page.locator(target.selector);
+      await page.addLocatorHandler(
+        button,
+        async (control) => {
+          await control.evaluate((el: HTMLElement) => {
+            el.style.transform = 'translateY(150vh)';
+          });
+        },
+        { noWaitAfter: true, times: 1 },
+      );
+
+      const action = await executeAction(ctx, { kind: 'click', el: target });
+
+      expect(action.value).toContain('skipped:');
+      expect(await pageLog(page)).toEqual([]);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    } finally {
+      await page.close();
+    }
+  });
+
   it.each([
     { change: 'focus', reason: 'target not focused' },
     { change: 'visibility', reason: 'control is no longer reachable' },

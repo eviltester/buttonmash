@@ -4,7 +4,7 @@
  * classification), then perform it with Playwright. Mutating actions on
  * destructive controls are downgraded to a harmless hover.
  */
-import type { Locator, Page } from 'playwright';
+import { errors, type Locator, type Page } from 'playwright';
 
 import type { ResolvedConfig } from '../config/load';
 import { withDeadline } from '../core/async';
@@ -605,7 +605,21 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
     })(),
     cfg.budget.actionTimeoutMs + 5_000,
     `action:${plan.kind}`,
-  );
+  ).catch(async (error: unknown) => {
+    // A previous scroll can move the control after the viewport hit test.
+    // Only viewportOnly treats a confirmed off-screen timeout as a skip.
+    const timedOutOutsideViewport =
+      viewportOnly &&
+      loc !== null &&
+      error instanceof errors.TimeoutError &&
+      error.message.includes('element is outside of the viewport');
+    if (!timedOutOutsideViewport) throw error;
+    const stillReachable = await isControlVisible(loc, opTimeout, expectedSelector).catch(
+      () => true,
+    );
+    if (stillReachable) throw error;
+    result.value = 'skipped: control moved outside the viewport';
+  });
 
   result.navigated = normalizeUrl(urlBefore) !== normalizeUrl(page.url());
   return result;
