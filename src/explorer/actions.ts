@@ -409,7 +409,14 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
           if (loc) await loc.click({ ...clickOptions, force: false });
           break;
         case 'dblclick':
-          if (loc) await loc.dblclick(clickOptions);
+          if (!loc) break;
+          if (viewportOnly) {
+            // Playwright's dblclick returns before navigation. A two-click
+            // pointer action can wait for the navigation it starts.
+            await loc.click({ ...clickOptions, clickCount: 2 });
+            break;
+          }
+          await loc.dblclick({ ...pointer, noWaitAfter: true });
           break;
         case 'hover':
           if (loc) await loc.hover(hoverAndCheckOptions);
