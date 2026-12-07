@@ -71,6 +71,11 @@ const PAGES: Record<string, string> = {
   '/inside-scroll-pane':
     '<main style="height:320px;width:420px;overflow:auto;margin:130px auto">' +
     '<div style="height:355px"></div><button>Reached by scrolling</button></main>',
+  '/scroll-only-pane':
+    '<main style="height:400px;width:600px;overflow:auto;margin:110px auto" ' +
+    "onscroll=\"this.onscroll=null;fetch('/pane-scrolled',{method:'POST'})\">" +
+    '<button>Already visible</button><div style="height:900px"></div></main>',
+  '/pane-scrolled': 'ok',
   '/pane-with-covered-frame':
     '<iframe src="/covered-widget" style="position:fixed;inset:0 auto auto 0;width:200px;height:100px"></iframe>' +
     '<div style="position:fixed;inset:0 auto auto 0;width:210px;height:110px;z-index:1"></div>' +
@@ -341,6 +346,21 @@ describe('viewport-only runs', () => {
       expect(result.resolvedConfig?.explore).toMatchObject({ viewportOnly: true });
     },
   );
+
+  it('can scroll inside a pane with visible controls when wheel is the only action', async () => {
+    const hitsBefore = hits.length;
+    const result = await run('/scroll-only-pane', {
+      explore: {
+        viewportOnly: true,
+        forms: { enabled: false },
+        weights: { ...HOVER_ONLY, hover: 0, scroll: 100 },
+      },
+      budget: { throttleMs: 80 },
+    });
+
+    expect(result.actions.map((action) => action.kind)).toEqual(Array(20).fill('scroll'));
+    expect(hits.slice(hitsBefore)).toContain('POST /pane-scrolled');
+  });
 });
 
 describe('a frozen renderer', () => {

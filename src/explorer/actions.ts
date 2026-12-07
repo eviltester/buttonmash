@@ -49,7 +49,6 @@ export interface ActionContext {
   state: DetectorState;
   recorder: SignalRecorder;
   reachableFormControls?: ReadonlySet<string>;
-  noReachableControls?: boolean;
 }
 
 export interface Plan {
@@ -486,7 +485,7 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
           }
           break;
         case 'scroll':
-          if (viewportOnly && ctx.noReachableControls) {
+          if (viewportOnly) {
             const viewport = page.viewportSize();
             if (viewport) {
               const x = rng.intBetween(0, viewport.width - 1);

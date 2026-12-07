@@ -612,7 +612,6 @@ export async function runButtonmash(cfg: ResolvedConfig): Promise<RunButtonmashR
         state,
         recorder,
         reachableFormControls,
-        noReachableControls,
       };
 
       let navigated = false;
