@@ -333,8 +333,11 @@ describe('viewport-only exploration', () => {
       const select = await element(page, 'Frame select');
       const fieldLoc = locate(page, field.selector, field.frameUrl, field.frameIndex);
       const selectLoc = locate(page, select.selector, select.frameUrl, select.frameIndex);
-      const available = (await discoverElements(page, true)).find((el) => el.name === 'Available');
+      const discovered = await discoverElements(page, true);
+      const available = discovered.find((el) => el.name === 'Available');
       expect(available?.inViewport).toBe(true);
+      expect(discovered.find((el) => el.fp === field.fp)?.inViewport).toBe(false);
+      expect(discovered.find((el) => el.fp === select.fp)?.inViewport).toBe(false);
       await executeAction(ctx, { kind: 'click', el: available });
       expect(await pageLog(page)).toEqual(['frame click']);
 

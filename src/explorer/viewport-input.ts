@@ -2,7 +2,7 @@ import type { Locator } from 'playwright';
 
 type Point = { x: number; y: number };
 
-function hasVisibleHitPointInPage(el: Element): boolean {
+export function hasVisibleHitPointInPage(el: Element): boolean {
   function composedParent(node: Element): Element | null {
     return (
       node.assignedSlot ?? node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null

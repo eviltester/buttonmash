@@ -71,6 +71,12 @@ const PAGES: Record<string, string> = {
   '/inside-scroll-pane':
     '<main style="height:320px;width:420px;overflow:auto;margin:130px auto">' +
     '<div style="height:355px"></div><button>Reached by scrolling</button></main>',
+  '/pane-with-covered-frame':
+    '<iframe src="/covered-widget" style="position:fixed;inset:0 auto auto 0;width:200px;height:100px"></iframe>' +
+    '<div style="position:fixed;inset:0 auto auto 0;width:210px;height:110px;z-index:1"></div>' +
+    '<main style="height:320px;width:420px;overflow:auto;margin:130px auto">' +
+    '<div style="height:355px"></div><button>Reached by scrolling</button></main>',
+  '/covered-widget': '<button>Covered frame control</button>',
   '/hidden-option':
     '<button role="combobox" onclick="document.getElementById(\'option\').hidden=false">Choose a value</button>' +
     '<a id="option" role="option" href="/leaf" aria-hidden="true" hidden>Unavailable option</a>',
@@ -312,7 +318,7 @@ describe('viewport-only runs', () => {
     expect(result.actions.map((action) => action.target)).toContain('One');
   });
 
-  it.each(['/below-the-fold', '/inside-scroll-pane'])(
+  it.each(['/below-the-fold', '/inside-scroll-pane', '/pane-with-covered-frame'])(
     'keeps exploring by wheel when the viewport has no controls at %s',
     async (path) => {
       const result = await run(path, {
@@ -327,6 +333,7 @@ describe('viewport-only runs', () => {
         (action) => action.target === 'Reached by scrolling',
       );
       expect(result.actions[0]?.kind).toBe('scroll');
+      expect(result.actions.map((action) => action.target)).not.toContain('Covered frame control');
       expect(reached).toBeGreaterThan(0);
       expect(result.actions[reached]).toMatchObject({ kind: 'click' });
       expect(result.actions[reached]?.error).toBeUndefined();

@@ -10,6 +10,7 @@ import type { ElementHandle, Frame, Locator, Page } from 'playwright';
 import { withDeadline } from '../core/async';
 import { elementFingerprint, structuralFingerprint } from '../core/hash';
 import type { ElementDescriptor } from '../core/types';
+import { hasVisibleHitPointInPage } from './viewport-input';
 
 export const INTERACTIVE_SELECTOR = [
   'a[href]',
@@ -51,12 +52,10 @@ interface Collected {
  *  `frames` are this document's <iframe> elements: a control inside one is out
  *  of reach when the iframe is hidden, inert, or behind a modal, however it
  *  looks from its own document. */
-function collect(arg: {
-  selector: string;
-  framePrefix: string;
-  frames: Element[];
-  viewportOnly: boolean;
-}): Collected {
+function collect(
+  arg: { selector: string; framePrefix: string; frames: Element[]; viewportOnly: boolean },
+  hasViewportHitPoint?: (control: Element) => boolean,
+): Collected {
   const { selector, framePrefix, viewportOnly } = arg;
 
   /** Parent in the flat tree: across a shadow root to its host. */
@@ -87,34 +86,6 @@ function collect(arg: {
       el.getAttribute('aria-hidden') !== 'true' &&
       !isInert(el)
     );
-  };
-
-  function hitsControlAtPoint(control: Element, x: number, y: number): boolean {
-    let hit = control.ownerDocument.elementFromPoint(x, y);
-    while (hit?.shadowRoot) {
-      const shadowHit = hit.shadowRoot.elementFromPoint(x, y);
-      const foundDeeperHit = shadowHit !== null && shadowHit !== hit;
-      if (!foundDeeperHit) break;
-      hit = shadowHit;
-    }
-    while (hit && hit !== control) hit = hit.assignedSlot ?? composedParent(hit);
-    return hit === control;
-  }
-
-  const hasViewportHitPoint = (e: Element): boolean => {
-    const isNotRendered =
-      e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false;
-    if (isNotRendered) return false;
-    for (const rect of e.getClientRects()) {
-      const left = Math.max(0, rect.left);
-      const top = Math.max(0, rect.top);
-      const right = Math.min(window.innerWidth, rect.right);
-      const bottom = Math.min(window.innerHeight, rect.bottom);
-      const clippedRectIsEmpty = left >= right || top >= bottom;
-      if (clippedRectIsEmpty) continue;
-      if (hitsControlAtPoint(e, (left + right) / 2, (top + bottom) / 2)) return true;
-    }
-    return false;
   };
 
   // An open modal dialog makes the rest of the page unreachable, so only the
@@ -309,7 +280,7 @@ function collect(arg: {
         (el.getAttribute('formmethod') || el.form?.getAttribute('method') || '').toUpperCase() ||
         undefined,
       disabled: el.disabled === true,
-      ...(viewportOnly ? { inViewport: hasViewportHitPoint(el) } : {}),
+      ...(hasViewportHitPoint ? { inViewport: hasViewportHitPoint(el) } : {}),
       formKey: scopeKey(el),
       isSubmit,
       ...(isFormField
@@ -359,6 +330,12 @@ function collect(arg: {
   w.__bmSeq = bm;
   return { items: out, frames: arg.frames.map(isReachableFrame) };
 }
+
+// Playwright serializes the page callback without its module scope.
+const collectInViewport = new Function(
+  'arg',
+  `return (${collect})(arg, ${hasVisibleHitPointInPage});`,
+) as (arg: Parameters<typeof collect>[0]) => Collected;
 
 /**
  * Collect every same-origin link target on the page (resolved to absolute
@@ -457,7 +434,7 @@ export async function discoverElements(
     ).flatMap(({ frame, handle }) => (handle ? [{ frame, handle }] : []));
     try {
       const result = await withDeadline(
-        f.evaluate(collect, {
+        f.evaluate(viewportOnly ? collectInViewport : collect, {
           selector: INTERACTIVE_SELECTOR,
           framePrefix: prefixes.get(f) ?? '',
           frames: children.map((c) => c.handle) as ElementHandle<Element>[],
