@@ -16,7 +16,7 @@ import { classifyControl } from '../guardrails/destructive';
 import { navigationBlockedPatterns } from '../guardrails/fence';
 import type { SignalRecorder } from '../detectors/recorder';
 import { addCanary, type DetectorState } from '../detectors/page-checks';
-import { controlRoot } from './discover';
+import { controlRoot, controlSelector } from './discover';
 import { fillAndSubmit, formIsUnsafe } from './form-runner';
 import { FUZZ_KEYS, fuzzValue, numericFuzzValue } from './fuzz';
 import { assertUncovered } from './hit-test';
@@ -342,7 +342,7 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
     result.value = 'skipped: target frame is no longer available';
     return result;
   }
-  const loc = plan.el ? root.locator(plan.el.selector).first() : null;
+  const loc = plan.el ? root.locator(controlSelector(plan.el, viewportOnly)).first() : null;
 
   await withDeadline(
     (async () => {

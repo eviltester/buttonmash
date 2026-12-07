@@ -1,8 +1,9 @@
 import type { Locator } from 'playwright';
+import { withDeadline } from '../core/async';
 
 type Point = { x: number; y: number };
 
-export function hasVisibleHitPointInPage(el: Element): boolean {
+export function hasVisibleHitPointInPage(target: Element | Element[]): boolean {
   function composedParent(node: Element): Element | null {
     return (
       node.assignedSlot ?? node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
@@ -86,7 +87,8 @@ export function hasVisibleHitPointInPage(el: Element): boolean {
     return canHitTargetAtPoint(frame, pointInParentViewport(frame, point));
   }
 
-  if (!isVisible(el)) return false;
+  const el = Array.isArray(target) ? target[0] : target;
+  if (!el || !isVisible(el)) return false;
   for (const rect of el.getClientRects()) {
     const point = centerInViewport(rect);
     const canHitControl = point !== null && canHitTargetAtPoint(el, point);
@@ -96,7 +98,7 @@ export function hasVisibleHitPointInPage(el: Element): boolean {
 }
 
 export async function isControlVisible(loc: Locator, timeout: number): Promise<boolean> {
-  return loc.evaluate(hasVisibleHitPointInPage, undefined, { timeout });
+  return withDeadline(loc.evaluateAll(hasVisibleHitPointInPage), timeout, 'viewport hit test');
 }
 
 export async function isFocusedControl(loc: Locator | null, timeout: number): Promise<boolean> {

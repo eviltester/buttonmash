@@ -70,6 +70,7 @@ function toField(el: ElementDescriptor): FieldDescriptor | null {
   if (!kind) return null;
   return {
     selector: el.selector,
+    ...(el.actionSelector === undefined ? {} : { actionSelector: el.actionSelector }),
     fp: el.fp,
     ...(el.inViewport === undefined ? {} : { inViewport: el.inViewport }),
     kind,

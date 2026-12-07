@@ -13,7 +13,7 @@ import type { ElementDescriptor, FieldDescriptor, FormDescriptor } from '../core
 import { classifyControl } from '../guardrails/destructive';
 import { addCanary } from '../detectors/page-checks';
 import type { ActionContext } from './actions';
-import { controlRoot } from './discover';
+import { controlRoot, controlSelector } from './discover';
 import { valueForField } from './field-values';
 import { assertUncovered } from './hit-test';
 import { isControlVisible, isFocusedAndVisible } from './viewport-input';
@@ -51,7 +51,7 @@ async function fillField(
   if (fieldWasOutsideViewport) return false;
   const root = controlRoot(page, field, viewportOnly);
   if (!root) return false;
-  const loc = root.locator(field.selector).first();
+  const loc = root.locator(controlSelector(field, viewportOnly)).first();
   const v = valueForField(ctx.runId, field, attempt);
   try {
     const fieldIsUnreachable = viewportOnly && !(await isControlVisible(loc, t));
@@ -137,7 +137,7 @@ async function invalidCount(
   for (const f of form.fields) {
     const root = controlRoot(ctx.page, f, ctx.cfg.explore.viewportOnly);
     if (!root) continue;
-    const loc = root.locator(f.selector).first();
+    const loc = root.locator(controlSelector(f, ctx.cfg.explore.viewportOnly)).first();
     try {
       if ((await loc.count()) === 0) continue;
       const invalid = await loc.evaluate(
@@ -166,18 +166,23 @@ async function invalidCount(
  */
 async function pinSubmit(ctx: ActionContext, submit: ElementDescriptor): Promise<Locator | null> {
   const mark = `${ctx.runId}-${ctx.step}`;
-  const root = controlRoot(ctx.page, submit, ctx.cfg.explore.viewportOnly);
+  const { viewportOnly } = ctx.cfg.explore;
+  const timeout = ctx.cfg.budget.interactionTimeoutMs;
+  const root = controlRoot(ctx.page, submit, viewportOnly);
   if (!root) return null;
-  const tag = await root
-    .locator(submit.selector)
-    .first()
+  const loc = root.locator(controlSelector(submit, viewportOnly)).first();
+  if (viewportOnly && submit.actionSelector) {
+    const visible = await isControlVisible(loc, timeout).catch(() => false);
+    return visible ? loc : null;
+  }
+  const tag = await loc
     .evaluate(
       (el, value) => {
         el.setAttribute('data-bm-submit', value);
         return el.tagName.toLowerCase();
       },
       mark,
-      { timeout: ctx.cfg.budget.interactionTimeoutMs },
+      { timeout },
     )
     .catch(() => null);
   if (tag !== submit.tag) return null;

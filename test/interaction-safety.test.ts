@@ -78,6 +78,9 @@ const PAGES: Record<string, string> = {
     '<form novalidate onsubmit="event.preventDefault(); log(\'submitted\')">' +
     '<select name="category" required><option value="original">Original</option></select>' +
     '<button>Save</button></form>',
+  '/viewport-replaced-controls':
+    '<form novalidate onsubmit="event.preventDefault(); log(\'submitted\')">' +
+    '<input id="title" name="title" required><button>Save</button></form>',
   '/viewport-frame':
     '<iframe style="display:block;width:400px" src="/viewport-frame-fields"></iframe>' +
     '<div id="cover" style="position:fixed;z-index:1;top:0;left:0;width:260px;height:120px"></div>',
@@ -346,6 +349,48 @@ describe('typing', () => {
 });
 
 describe('viewport-only exploration', () => {
+  it('skips a replacement button at the discovered submit position', async () => {
+    const page = await open('/viewport-replaced-controls');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } });
+      const [form] = groupForms(await discoverElements(page, true));
+      await page.locator('button').evaluate((el) => {
+        const replacement = document.createElement('button');
+        replacement.textContent = 'Replacement';
+        el.replaceWith(replacement);
+      });
+
+      const click = await executeAction(ctx, { kind: 'click', el: form?.submit });
+      const completed = await fillAndSubmit(ctx, form!);
+      expect(await pageLog(page)).toEqual([]);
+      expect(await page.locator('#title').inputValue()).toBe('');
+      expect(click.value).toMatch(/^skipped:/);
+      expect(completed).toMatchObject({ abandoned: true, submitted: false, fieldsFilled: 0 });
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('submits through the original button without filling a replacement field', async () => {
+    const page = await open('/viewport-replaced-controls');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } });
+      const [form] = groupForms(await discoverElements(page, true));
+      await page.locator('#title').evaluate((el) => {
+        const replacement = document.createElement('input');
+        replacement.id = el.id;
+        el.replaceWith(replacement);
+        replacement.after(document.createElement('span'));
+      });
+
+      expect(await fillAndSubmit(ctx, form!)).toMatchObject({ submitted: true, fieldsFilled: 0 });
+      expect(await page.locator('#title').inputValue()).toBe('');
+      expect(await pageLog(page)).toEqual(['submitted']);
+    } finally {
+      await page.close();
+    }
+  });
+
   it.each([
     { remaining: 'with no iframe at its URL', keepAnotherFrame: false },
     { remaining: 'with another iframe at its URL', keepAnotherFrame: true },

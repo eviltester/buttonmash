@@ -48,6 +48,8 @@ export interface ElementDescriptor {
    *  Light-DOM elements use an nth-child CSS path; shadow-DOM elements use an
    *  ephemeral [data-bm-id] tag (Playwright's CSS engine pierces open shadow). */
   selector: string;
+  /** Selector for the specific node discovered in viewport-only mode. */
+  actionSelector?: string;
   /** URL of the same-origin iframe this element lives in (undefined = main frame).
    *  Relocation resolves the Frame and queries within it. */
   frameUrl?: string;
@@ -87,6 +89,7 @@ export interface ElementDescriptor {
 /** The fillable subset of an input, used by the form completer. */
 export interface FieldDescriptor {
   selector: string;
+  actionSelector?: string;
   fp: string;
   inViewport?: boolean;
   frameId?: number;

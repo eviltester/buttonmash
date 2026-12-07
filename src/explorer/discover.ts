@@ -252,19 +252,19 @@ function collect(
       (tag === 'input' &&
         !['submit', 'button', 'reset', 'image', 'hidden'].includes(type ?? 'text'));
 
-    // nth-child paths can't cross a shadow boundary; tag shadow elements instead.
-    let selectorStr: string;
-    if (inShadow) {
+    const inViewport = hasViewportHitPoint?.(el);
+    const shouldMarkControl = inShadow || inViewport === true;
+    let markedSelector: string | undefined;
+    if (shouldMarkControl) {
       const id = `${framePrefix}s${bm++}`;
       try {
         el.setAttribute('data-bm-id', id);
       } catch {
         /* read-only */
       }
-      selectorStr = `[data-bm-id="${id}"]`;
-    } else {
-      selectorStr = cssSelector(el);
+      markedSelector = `[data-bm-id="${id}"]`;
     }
+    const selectorStr = inShadow && markedSelector ? markedSelector : cssSelector(el);
 
     out.push({
       tag,
@@ -274,6 +274,7 @@ function collect(
       editable: el.isContentEditable,
       path: structuralPath(el),
       selector: selectorStr,
+      ...(inViewport && markedSelector ? { actionSelector: markedSelector } : {}),
       href: el.getAttribute('href') || undefined,
       // A submitter's formaction/formmethod override the form's own.
       formAction: el.getAttribute('formaction') || el.form?.getAttribute('action') || undefined,
@@ -281,7 +282,7 @@ function collect(
         (el.getAttribute('formmethod') || el.form?.getAttribute('method') || '').toUpperCase() ||
         undefined,
       disabled: el.disabled === true,
-      ...(hasViewportHitPoint ? { inViewport: hasViewportHitPoint(el) } : {}),
+      ...(inViewport === undefined ? {} : { inViewport }),
       formKey: formKeyPrefix + scopeKey(el),
       isSubmit,
       ...(isFormField
@@ -510,6 +511,13 @@ export function controlRoot(
     return frame ?? null;
   }
   return findFrame(page, frameUrl, frameIndex) ?? (viewportOnly ? null : page);
+}
+
+export function controlSelector(
+  control: Pick<ElementDescriptor, 'selector' | 'actionSelector'>,
+  viewportOnly: boolean,
+): string {
+  return viewportOnly ? (control.actionSelector ?? control.selector) : control.selector;
 }
 
 /** Position of `frame` among the page's frames that share its URL. */
