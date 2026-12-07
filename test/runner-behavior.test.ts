@@ -217,6 +217,23 @@ describe('viewport-only runs', () => {
     expect(result.stats.recordsCreated).toBe(1);
   });
 
+  it('waits for navigation started by a viewport click on a submit button', async () => {
+    const result = await run('/offscreen-fields-navigation', {
+      explore: {
+        viewportOnly: true,
+        forms: { enabled: false },
+        weights: { ...HOVER_ONLY, hover: 0, click: 100 },
+      },
+      budget: { maxActions: 1 },
+    });
+
+    expect(result.actions[0]).toMatchObject({
+      kind: 'click',
+      target: 'Save',
+      navigated: true,
+    });
+  });
+
   it('classifies an off-screen payment field before attempting the visible submit', async () => {
     const result = await run('/offscreen-payment', {
       explore: { viewportOnly: true, weights: HOVER_ONLY, forms: { weight: 1 } },

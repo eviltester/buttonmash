@@ -360,6 +360,9 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
   const opTimeout = cfg.budget.interactionTimeoutMs;
   const viewportOnly = cfg.explore.viewportOnly;
   const pointer = { timeout: opTimeout, scroll: viewportOnly ? 'none' : 'auto' } as const;
+  // A click can start loading a new page before the current controls disappear.
+  // Only viewportOnly waits for that navigation before planning another action.
+  const clickOptions = { ...pointer, noWaitAfter: viewportOnly ? false : true };
   const hoverAndCheckOptions = viewportOnly
     ? { ...pointer, force: false }
     : { ...pointer, force: true };
@@ -403,10 +406,10 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
       }
       switch (plan.kind) {
         case 'click':
-          if (loc) await loc.click({ ...pointer, force: false, noWaitAfter: true });
+          if (loc) await loc.click({ ...clickOptions, force: false });
           break;
         case 'dblclick':
-          if (loc) await loc.dblclick({ ...pointer, noWaitAfter: true });
+          if (loc) await loc.dblclick(clickOptions);
           break;
         case 'hover':
           if (loc) await loc.hover(hoverAndCheckOptions);
