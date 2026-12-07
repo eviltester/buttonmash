@@ -213,28 +213,37 @@ export function gatePlan(plan: Plan, cfg: ResolvedConfig, recorder: SignalRecord
   return plan;
 }
 
-/** Runs in the page: what pressing Enter in `start` (or the field focused inside
- *  it) would submit. Null when Enter would not submit a form. */
-function implicitSubmitInfo(start: Element | null) {
+type SubmitActivation = 'implicit-enter' | 'enter' | 'submit-control';
+
+/** Runs in the page to find the form and submitter an action would activate. */
+function submitInfo(start: Element | null, activation: SubmitActivation) {
   let el = start;
-  for (let hops = 0; el && hops < 10; hops++) {
-    const inner =
-      el.tagName === 'IFRAME'
-        ? (el as HTMLIFrameElement).contentDocument?.activeElement
-        : el.shadowRoot?.activeElement;
-    if (!inner || inner === el) break;
-    el = inner;
+  if (activation !== 'submit-control') {
+    for (let hops = 0; el && hops < 10; hops++) {
+      const inner =
+        el.tagName === 'IFRAME'
+          ? (el as HTMLIFrameElement).contentDocument?.activeElement
+          : el.shadowRoot?.activeElement;
+      if (!inner || inner === el) break;
+      el = inner;
+    }
   }
-  const input = el as HTMLInputElement | null;
-  if (!input || input.tagName !== 'INPUT' || !input.form) return null;
-  // Enter on a button-like input activates that input, which the gate classified.
-  if (['button', 'submit', 'reset', 'image'].includes(input.type)) return null;
-  const form = input.form;
-  const submitter = Array.from(form.elements).find(
-    (c) =>
-      (c.tagName === 'BUTTON' && (c as HTMLButtonElement).type === 'submit') ||
-      (c.tagName === 'INPUT' && ['submit', 'image'].includes((c as HTMLInputElement).type)),
-  ) as HTMLButtonElement | HTMLInputElement | undefined;
+  const isSubmitControl = (control: Element): control is HTMLButtonElement | HTMLInputElement =>
+    (control.tagName === 'BUTTON' && (control as HTMLButtonElement).type === 'submit') ||
+    (control.tagName === 'INPUT' &&
+      ['submit', 'image'].includes((control as HTMLInputElement).type));
+
+  const control = activation === 'implicit-enter' ? null : el?.closest('button, input');
+  const directSubmitter = control && isSubmitControl(control) ? control : null;
+  let form = directSubmitter?.form;
+  if (!directSubmitter && activation !== 'submit-control') {
+    const input = el as HTMLInputElement | null;
+    const canSubmitFromInput =
+      input?.tagName === 'INPUT' && !['button', 'submit', 'reset', 'image'].includes(input.type);
+    if (canSubmitFromInput) form = input.form;
+  }
+  if (!form) return null;
+  const submitter = directSubmitter ?? Array.from(form.elements).find(isSubmitControl);
   const label = (e: Element): string =>
     (
       e.getAttribute('aria-label') ||
@@ -247,6 +256,7 @@ function implicitSubmitInfo(start: Element | null) {
       .trim()
       .slice(0, 80);
   return {
+    direct: directSubmitter !== null,
     hasPassword: !!form.querySelector('input[type=password]'),
     hasCardField: !!form.querySelector('input[autocomplete*="cc-"]'),
     submitter: submitter
@@ -271,18 +281,26 @@ function implicitSubmitInfo(start: Element | null) {
  * why that submission would be unsafe, or null when Enter is fine. `target`
  * null means the page's focused element.
  */
-export async function implicitSubmitRisk(
+export function implicitSubmitRisk(
   ctx: ActionContext,
   target: Locator | null,
 ): Promise<string | null> {
+  return submitRisk(ctx, target, 'implicit-enter');
+}
+
+async function submitRisk(
+  ctx: ActionContext,
+  target: Locator | null,
+  activation: SubmitActivation,
+): Promise<string | null> {
   const timeout = ctx.cfg.budget.interactionTimeoutMs;
-  let info: ReturnType<typeof implicitSubmitInfo>;
+  let info: ReturnType<typeof submitInfo>;
   try {
     info = target
-      ? await target.evaluate(implicitSubmitInfo, undefined, { timeout })
+      ? await target.evaluate(submitInfo, activation, { timeout })
       : await (
           await ctx.page.evaluateHandle(() => document.activeElement)
-        ).evaluate(implicitSubmitInfo);
+        ).evaluate(submitInfo, activation);
   } catch {
     return 'could not inspect the form';
   }
@@ -304,7 +322,10 @@ export async function implicitSubmitRisk(
       destructive.extraVerbs,
       compileRegexes(destructive.safeNames),
     );
-    if (verdict.block) return `default submit is destructive, ${verdict.reason}`;
+    if (verdict.block) {
+      const submit = info.direct ? 'submit' : 'default submit';
+      return `${submit} is destructive, ${verdict.reason}`;
+    }
   }
   return null;
 }
@@ -367,6 +388,19 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
         result.value = 'skipped: control is hidden, inert or outside the viewport';
         return;
       }
+      // Direct clicks bypass the form-completion guard. Only viewportOnly checks
+      // the live form before allowing a click on a native submit control.
+      const isClick = plan.kind === 'click' || plan.kind === 'dblclick';
+      if (viewportOnly && loc && isClick) {
+        const risk = await submitRisk(ctx, loc, 'submit-control');
+        if (risk) {
+          ctx.recorder.add('guardrail', `skipped submit (${risk}): ${plan.el?.name || ''}`, {
+            severity: 'info',
+          });
+          result.value = `skipped: ${risk}`;
+          return;
+        }
+      }
       switch (plan.kind) {
         case 'click':
           if (loc) await loc.click({ ...pointer, force: false, noWaitAfter: true });
@@ -427,27 +461,37 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
             break;
           }
           const key = rng.pick(FUZZ_KEYS);
+          const keyName = key === ' ' ? 'Space' : key;
           result.value = key;
-          const risk = key === 'Enter' ? await implicitSubmitRisk(ctx, loc) : null;
+          const canActivateSubmit = key === 'Enter' || key === ' ';
+          const checkViewportSubmit = viewportOnly && canActivateSubmit;
+          let risk: string | null = null;
+          // Only viewportOnly guards direct keyboard activation of submit
+          // controls. The original Enter guard covered implicit submission.
+          if (checkViewportSubmit) {
+            const activation = key === 'Enter' ? 'enter' : 'submit-control';
+            risk = await submitRisk(ctx, loc, activation);
+          } else if (key === 'Enter') {
+            risk = await implicitSubmitRisk(ctx, loc);
+          }
           if (risk) {
             ctx.recorder.add(
               'guardrail',
-              `skipped Enter (${risk}): ${plan.el?.name || plan.el?.selector || 'focused field'}`,
+              `skipped ${keyName} (${risk}): ${plan.el?.name || plan.el?.selector || 'focused field'}`,
               { severity: 'info' },
             );
-            result.value = `Enter (skipped: ${risk})`;
+            result.value = `${keyName} (skipped: ${risk})`;
             break;
           }
-          const shouldRecheckEnterTarget = viewportOnly && key === 'Enter';
-          if (shouldRecheckEnterTarget) {
+          if (checkViewportSubmit) {
             const targetIsStillVisible =
               loc !== null && (await isControlVisible(loc, opTimeout, expectedSelector));
             if (!targetIsStillVisible) {
-              result.value = 'Enter (skipped: control is no longer reachable)';
+              result.value = `${keyName} (skipped: control is no longer reachable)`;
               break;
             }
             if (!(await isFocusedControl(loc, opTimeout))) {
-              result.value = 'Enter (skipped: target not focused)';
+              result.value = `${keyName} (skipped: target not focused)`;
               break;
             }
           }

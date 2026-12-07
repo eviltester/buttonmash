@@ -350,6 +350,29 @@ describe('typing', () => {
 
 describe('viewport-only exploration', () => {
   it.each([
+    { kind: 'click' },
+    { kind: 'dblclick' },
+    { kind: 'key', key: 'Enter' },
+    { kind: 'key', key: ' ' },
+  ] as const)('guards an auth submit button activated by $kind $key', async ({ kind, key }) => {
+    const page = await open('/enter-login');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } }, {
+        pick: () => key,
+      } as unknown as Rng);
+      const el = await element(page, 'Continue');
+      if (kind === 'key') await page.locator(el.selector).focus();
+
+      const result = await executeAction(ctx, { kind, el });
+
+      expect(result.value ?? '').toContain('skipped: auth form');
+      expect(result.navigated).toBe(false);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it.each([
     { replacementKind: 'fresh node', copyAttributes: false },
     { replacementKind: 'cloned node', copyAttributes: true },
   ])('skips a replacement button created as a $replacementKind', async ({ copyAttributes }) => {

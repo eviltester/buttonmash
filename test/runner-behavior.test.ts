@@ -226,6 +226,24 @@ describe('viewport-only runs', () => {
     expect(result.stats.recordsCreated).toBe(0);
   });
 
+  it('checks for payment fields even when form completion is disabled', async () => {
+    const result = await run('/offscreen-payment', {
+      explore: {
+        viewportOnly: true,
+        forms: { enabled: false },
+        weights: { ...HOVER_ONLY, hover: 0, click: 100 },
+      },
+      budget: { maxActions: 1 },
+    });
+
+    expect(result.actions[0]).toMatchObject({
+      kind: 'click',
+      target: 'Save',
+      value: 'skipped: payment form',
+      navigated: false,
+    });
+  });
+
   it('fills visible fields when the off-screen submit button is disabled by configuration', async () => {
     const result = await run('/offscreen-submit', {
       explore: { viewportOnly: true, forms: { weight: 1, submit: false } },
