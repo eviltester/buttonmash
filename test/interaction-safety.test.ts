@@ -349,16 +349,21 @@ describe('typing', () => {
 });
 
 describe('viewport-only exploration', () => {
-  it('skips a replacement button at the discovered submit position', async () => {
+  it.each([
+    { replacementKind: 'fresh node', copyAttributes: false },
+    { replacementKind: 'cloned node', copyAttributes: true },
+  ])('skips a replacement button created as a $replacementKind', async ({ copyAttributes }) => {
     const page = await open('/viewport-replaced-controls');
     try {
       const ctx = await context(page, { explore: { viewportOnly: true } });
       const [form] = groupForms(await discoverElements(page, true));
-      await page.locator('button').evaluate((el) => {
-        const replacement = document.createElement('button');
+      await page.locator('button').evaluate((el, copy) => {
+        const replacement = copy
+          ? (el.cloneNode() as HTMLButtonElement)
+          : document.createElement('button');
         replacement.textContent = 'Replacement';
         el.replaceWith(replacement);
-      });
+      }, copyAttributes);
 
       const click = await executeAction(ctx, { kind: 'click', el: form?.submit });
       const completed = await fillAndSubmit(ctx, form!);
@@ -386,6 +391,26 @@ describe('viewport-only exploration', () => {
       expect(await fillAndSubmit(ctx, form!)).toMatchObject({ submitted: true, fieldsFilled: 0 });
       expect(await page.locator('#title').inputValue()).toBe('');
       expect(await pageLog(page)).toEqual(['submitted']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('skips a cloned submit button that appears while filling the form', async () => {
+    const page = await open('/viewport-replaced-controls');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } });
+      const [form] = groupForms(await discoverElements(page, true));
+      await page.locator('#title').evaluate((el) => {
+        el.addEventListener('input', () => {
+          const button = document.querySelector('button')!;
+          button.replaceWith(button.cloneNode(true));
+        });
+      });
+
+      const completed = await fillAndSubmit(ctx, form!);
+      expect(completed).toMatchObject({ abandoned: true, submitted: false, fieldsFilled: 1 });
+      expect(await pageLog(page)).toEqual([]);
     } finally {
       await page.close();
     }

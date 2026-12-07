@@ -10,7 +10,7 @@ import type { ElementHandle, Frame, Locator, Page } from 'playwright';
 import { withDeadline } from '../core/async';
 import { elementFingerprint, structuralFingerprint } from '../core/hash';
 import type { ElementDescriptor } from '../core/types';
-import { hasVisibleHitPointInPage } from './viewport-input';
+import { hasVisibleHitPointInPage, type ViewportWindow } from './viewport-input';
 
 export const INTERACTIVE_SELECTOR = [
   'a[href]',
@@ -57,6 +57,8 @@ function collect(
   hasViewportHitPoint?: (control: Element) => boolean,
 ): Collected {
   const { selector, framePrefix, viewportOnly } = arg;
+  // Forms at the same DOM path in different frames can be grouped together.
+  // The frame prefix separates them in viewportOnly mode.
   const formKeyPrefix = viewportOnly && framePrefix ? `${framePrefix}:` : '';
 
   /** Parent in the flat tree: across a shadow root to its host. */
@@ -224,8 +226,9 @@ function collect(
   // would re-issue tags that *hidden* elements still carry from earlier passes,
   // so two elements could match the same [data-bm-id] and actions could land
   // on the wrong one.
-  const w = window as unknown as { __bmSeq?: number };
+  const w = window as ViewportWindow & { __bmSeq?: number };
   let bm = w.__bmSeq ?? 0;
+  const viewportControls = viewportOnly ? (w.__bmViewportControls ??= new WeakMap()) : undefined;
 
   const handle = (e: Element, inShadow: boolean): void => {
     if (seen.has(e) || !isVisible(e) || !reachable(e)) return;
@@ -263,6 +266,7 @@ function collect(
         /* read-only */
       }
       markedSelector = `[data-bm-id="${id}"]`;
+      if (inViewport) viewportControls?.set(el, markedSelector);
     }
     const selectorStr = inShadow && markedSelector ? markedSelector : cssSelector(el);
 
@@ -506,6 +510,8 @@ export function controlRoot(
 ): Frame | Page | null {
   if (!control?.frameUrl) return page;
   const { frameUrl, frameIndex, frameId } = control;
+  // When a frame disappears, lookup by URL and index can target a sibling or
+  // fall back to the parent page. Only viewportOnly binds actions to the original frame.
   if (viewportOnly && frameId !== undefined) {
     const frame = page.frames().find((f) => frameIds.get(f) === frameId && f.url() === frameUrl);
     return frame ?? null;
@@ -517,6 +523,8 @@ export function controlSelector(
   control: Pick<ElementDescriptor, 'selector' | 'actionSelector'>,
   viewportOnly: boolean,
 ): string {
+  // A DOM rerender can make a CSS selector match a replacement control.
+  // Only viewportOnly uses the original node's discovery marker for actions.
   return viewportOnly ? (control.actionSelector ?? control.selector) : control.selector;
 }
 

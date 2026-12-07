@@ -343,11 +343,12 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
     return result;
   }
   const loc = plan.el ? root.locator(controlSelector(plan.el, viewportOnly)).first() : null;
+  const expectedSelector = plan.el?.actionSelector;
 
   await withDeadline(
     (async () => {
       const targetIsUnreachable =
-        viewportOnly && loc !== null && !(await isControlVisible(loc, opTimeout));
+        viewportOnly && loc !== null && !(await isControlVisible(loc, opTimeout, expectedSelector));
       if (targetIsUnreachable) {
         result.value = 'skipped: control is hidden, inert or outside the viewport';
         return;
@@ -380,7 +381,10 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
               // Let a failed click throw: a covered editor then gets skipped by
               // the runner instead of typed into through the layer on top.
               await loc.click(pointer);
-              const shouldSkipEditor = viewportOnly && !(await isFocusedAndVisible(loc, opTimeout));
+              // The click handler can blur or move the editor before typing starts.
+              // Only viewportOnly rechecks focus and visibility here.
+              const shouldSkipEditor =
+                viewportOnly && !(await isFocusedAndVisible(loc, opTimeout, expectedSelector));
               if (shouldSkipEditor) {
                 result.value = 'skipped: editor lost focus or is no longer reachable';
                 break;
@@ -412,7 +416,8 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
           }
           const shouldRecheckEnterTarget = viewportOnly && key === 'Enter';
           if (shouldRecheckEnterTarget) {
-            const targetIsStillVisible = loc !== null && (await isControlVisible(loc, opTimeout));
+            const targetIsStillVisible =
+              loc !== null && (await isControlVisible(loc, opTimeout, expectedSelector));
             if (!targetIsStillVisible) {
               result.value = 'Enter (skipped: control is no longer reachable)';
               break;
@@ -436,8 +441,8 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
               result.value = `option#${idx}`;
               await loc.selectOption({ index: idx }, { timeout: opTimeout }).catch(() => {});
             } else {
-              // Custom ARIA combobox/listbox: open it, then click a visible option
-              // (often portal-rendered at the document root).
+              // A page-wide option search can pick an unrelated menu item.
+              // Only viewportOnly scopes the search to the combobox's frame and declared popup.
               const menuRoot = viewportOnly ? root : page;
               await loc.click(pointer);
               const popupSelector = viewportOnly

@@ -2,8 +2,12 @@ import type { Locator } from 'playwright';
 import { withDeadline } from '../core/async';
 
 type Point = { x: number; y: number };
+export type ViewportWindow = Window & { __bmViewportControls?: WeakMap<Element, string> };
 
-export function hasVisibleHitPointInPage(target: Element | Element[]): boolean {
+export function hasVisibleHitPointInPage(
+  target: Element | Element[],
+  expectedSelector?: string,
+): boolean {
   function composedParent(node: Element): Element | null {
     return (
       node.assignedSlot ?? node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
@@ -89,6 +93,12 @@ export function hasVisibleHitPointInPage(target: Element | Element[]): boolean {
 
   const el = Array.isArray(target) ? target[0] : target;
   if (!el || !isVisible(el)) return false;
+  if (expectedSelector !== undefined) {
+    // A clone can copy the marker. Verify which node was marked during discovery.
+    const view = el.ownerDocument.defaultView as ViewportWindow | null;
+    const isDiscoveredControl = view?.__bmViewportControls?.get(el) === expectedSelector;
+    if (!isDiscoveredControl) return false;
+  }
   for (const rect of el.getClientRects()) {
     const point = centerInViewport(rect);
     const canHitControl = point !== null && canHitTargetAtPoint(el, point);
@@ -97,8 +107,16 @@ export function hasVisibleHitPointInPage(target: Element | Element[]): boolean {
   return false;
 }
 
-export async function isControlVisible(loc: Locator, timeout: number): Promise<boolean> {
-  return withDeadline(loc.evaluateAll(hasVisibleHitPointInPage), timeout, 'viewport hit test');
+export async function isControlVisible(
+  loc: Locator,
+  timeout: number,
+  expectedSelector?: string,
+): Promise<boolean> {
+  return withDeadline(
+    loc.evaluateAll(hasVisibleHitPointInPage, expectedSelector),
+    timeout,
+    'viewport hit test',
+  );
 }
 
 export async function isFocusedControl(loc: Locator | null, timeout: number): Promise<boolean> {
@@ -115,8 +133,12 @@ export async function isFocusedControl(loc: Locator | null, timeout: number): Pr
   );
 }
 
-export async function isFocusedAndVisible(loc: Locator, timeout: number): Promise<boolean> {
+export async function isFocusedAndVisible(
+  loc: Locator,
+  timeout: number,
+  expectedSelector?: string,
+): Promise<boolean> {
   const hasFocus = await isFocusedControl(loc, timeout);
   if (!hasFocus) return false;
-  return isControlVisible(loc, timeout);
+  return isControlVisible(loc, timeout, expectedSelector);
 }

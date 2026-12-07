@@ -54,7 +54,8 @@ async function fillField(
   const loc = root.locator(controlSelector(field, viewportOnly)).first();
   const v = valueForField(ctx.runId, field, attempt);
   try {
-    const fieldIsUnreachable = viewportOnly && !(await isControlVisible(loc, t));
+    const fieldIsUnreachable =
+      viewportOnly && !(await isControlVisible(loc, t, field.actionSelector));
     if (fieldIsUnreachable) return false;
     switch (field.kind) {
       case 'file':
@@ -75,7 +76,11 @@ async function fillField(
           .selectOption({ value: v.value }, { timeout: t })
           .catch(() => null);
         if (selectedByValue !== null) break;
-        const selectIsUnreachable = viewportOnly && !(await isControlVisible(loc, t));
+        // The select can move or become covered while Playwright waits for the value.
+        // Only viewportOnly checks visibility again before retrying by label and
+        // counts the field as filled only if that retry succeeds.
+        const selectIsUnreachable =
+          viewportOnly && !(await isControlVisible(loc, t, field.actionSelector));
         if (selectIsUnreachable) return false;
         const selectedByLabel = await loc
           .selectOption({ label: v.value }, { timeout: t })
@@ -85,7 +90,10 @@ async function fillField(
       }
       case 'contenteditable': {
         await loc.click(pointer);
-        const shouldSkipEditor = viewportOnly && !(await isFocusedAndVisible(loc, t));
+        // The click handler can blur or move the editor. The pre-typing check
+        // is scoped to viewportOnly.
+        const shouldSkipEditor =
+          viewportOnly && !(await isFocusedAndVisible(loc, t, field.actionSelector));
         if (shouldSkipEditor) return false;
         await loc.pressSequentially(v.value.slice(0, 500), { timeout: t });
         break;
@@ -112,6 +120,9 @@ async function invalidCount(
   submit: Locator,
 ): Promise<number | null> {
   let nativeFormIsInvalid: boolean | null = null;
+  // Checking discovered fields alone can miss hidden required fields or count
+  // native errors the submitter bypassed. Only viewportOnly checks the submitter
+  // and the enclosing form together here.
   const canCheckNativeForm =
     ctx.cfg.explore.viewportOnly &&
     form.submit?.isSubmit === true &&
@@ -159,10 +170,9 @@ async function invalidCount(
 }
 
 /**
- * Mark the classified submit control before any field is filled. Its nth-child
- * selector can point at a different control once filling inserts elements
- * ("Unsaved changes" ahead of the buttons), so the submit is clicked by this
- * mark, never by the selector again. Null if the control is gone or changed.
+ * Pin the classified submit control before filling can shift its selector.
+ * Viewport-only mode reuses the marker from discovery, so a replacement that
+ * appears before filling cannot be pinned. Returns null when the control is gone.
  */
 async function pinSubmit(ctx: ActionContext, submit: ElementDescriptor): Promise<Locator | null> {
   const mark = `${ctx.runId}-${ctx.step}`;
@@ -172,7 +182,7 @@ async function pinSubmit(ctx: ActionContext, submit: ElementDescriptor): Promise
   if (!root) return null;
   const loc = root.locator(controlSelector(submit, viewportOnly)).first();
   if (viewportOnly && submit.actionSelector) {
-    const visible = await isControlVisible(loc, timeout).catch(() => false);
+    const visible = await isControlVisible(loc, timeout, submit.actionSelector).catch(() => false);
     return visible ? loc : null;
   }
   const tag = await loc
@@ -193,12 +203,15 @@ async function submitThroughPinnedControl(
   submit: Locator,
   timeout: number,
   viewportOnly: boolean,
+  expectedSelector?: string,
 ): Promise<boolean> {
   if (viewportOnly) {
-    const visible = await isControlVisible(submit, timeout).catch(() => false);
+    const visible = await isControlVisible(submit, timeout, expectedSelector).catch(() => false);
     if (!visible) return false;
   }
 
+  // A submit click can return before navigation, leaving the success check on
+  // the old page. Only viewportOnly waits for navigation started by the click.
   const clickOptions = viewportOnly
     ? ({ noWaitAfter: false, scroll: 'none' } as const)
     : ({ noWaitAfter: true, scroll: 'auto' } as const);
@@ -289,6 +302,7 @@ export async function fillAndSubmit(ctx: ActionContext, form: FormDescriptor): P
       submit,
       cfg.budget.interactionTimeoutMs,
       cfg.explore.viewportOnly,
+      form.submit?.actionSelector,
     );
     if (!submitStarted) {
       result.abandoned = true;
