@@ -16,7 +16,7 @@ import { classifyControl } from '../guardrails/destructive';
 import { navigationBlockedPatterns } from '../guardrails/fence';
 import type { SignalRecorder } from '../detectors/recorder';
 import { addCanary, type DetectorState } from '../detectors/page-checks';
-import { locate } from './discover';
+import { findFrame, locate } from './discover';
 import { fillAndSubmit, formIsUnsafe } from './form-runner';
 import { FUZZ_KEYS, fuzzValue, numericFuzzValue } from './fuzz';
 import { assertUncovered } from './hit-test';
@@ -295,6 +295,15 @@ export async function implicitSubmitRisk(
   return null;
 }
 
+function comboboxPopupSelector(control: Element): string {
+  const controlledIds = control.getAttribute('aria-controls') || control.getAttribute('aria-owns');
+  return (controlledIds ?? '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((id) => `#${CSS.escape(id)}`)
+    .join(', ');
+}
+
 export async function executeAction(ctx: ActionContext, plan: Plan): Promise<ActionResult> {
   const { page, rng, cfg } = ctx;
 
@@ -424,8 +433,25 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
             } else {
               // Custom ARIA combobox/listbox: open it, then click a visible option
               // (often portal-rendered at the document root).
+              const frameUrl = plan.el?.frameUrl;
+              const menuRoot =
+                viewportOnly && frameUrl ? findFrame(page, frameUrl, plan.el?.frameIndex) : page;
+              if (!menuRoot) {
+                result.value = 'skipped: menu frame is no longer available';
+                break;
+              }
               await loc.click(pointer);
-              const options = page.locator(
+              const popupSelector = viewportOnly
+                ? await loc
+                    .evaluate(comboboxPopupSelector, undefined, { timeout: opTimeout })
+                    .catch(() => null)
+                : '';
+              if (popupSelector === null) {
+                result.value = 'skipped: combobox is no longer available';
+                break;
+              }
+              const optionRoot = popupSelector ? menuRoot.locator(popupSelector) : menuRoot;
+              const options = optionRoot.locator(
                 '[role="option"]:visible, [role="menuitemradio"]:visible',
               );
               const oc = await options.count().catch(() => 0);

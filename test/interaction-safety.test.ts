@@ -74,6 +74,10 @@ const PAGES: Record<string, string> = {
   '/viewport-select':
     '<div style="height:150vh"></div><select aria-label="Choose a value">' +
     '<option value="first">First</option><option value="second">Second</option></select>',
+  '/viewport-form-select':
+    '<form novalidate onsubmit="event.preventDefault(); log(\'submitted\')">' +
+    '<select name="category" required><option value="original">Original</option></select>' +
+    '<button>Save</button></form>',
   '/viewport-frame':
     '<iframe style="display:block;width:400px" src="/viewport-frame-fields"></iframe>' +
     '<div id="cover" style="position:fixed;z-index:1;top:0;left:0;width:260px;height:120px"></div>',
@@ -81,6 +85,15 @@ const PAGES: Record<string, string> = {
     '<input placeholder="Frame field"><select aria-label="Frame select">' +
     '<option>First</option><option>Second</option></select>' +
     '<button style="position:absolute;left:280px;top:8px" onclick="parent.log(\'frame click\')">Available</button>',
+  '/viewport-menu':
+    '<div role="option" onclick="log(\'other page option\')">Other page option</div>' +
+    '<iframe src="/viewport-menu-fields"></iframe>',
+  '/viewport-menu-fields':
+    '<div role="option" onclick="parent.log(\'other frame option\')">Other frame option</div>' +
+    "<button role=\"combobox\" onclick=\"this.setAttribute('aria-controls', 'choices'); " +
+    "document.getElementById('choices').hidden=false\">Choose a value</button>" +
+    '<div id="choices" role="listbox" hidden>' +
+    '<div role="option" onclick="parent.log(\'chosen\')">Choice</div></div>',
   '/viewport-editor':
     '<form onsubmit="event.preventDefault(); log(\'submitted\')">' +
     '<div id="editor" contenteditable aria-label="Editor" aria-required="true" style="height:30px" ' +
@@ -375,6 +388,49 @@ describe('viewport-only exploration', () => {
       await page.close();
     }
   });
+
+  it('selects only from the popup opened by a combobox inside an iframe', async () => {
+    const page = await open('/viewport-menu');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } }, {
+        int: () => 0,
+      } as unknown as Rng);
+      const combobox = await element(page, 'Choose a value');
+      await executeAction(ctx, { kind: 'select', el: combobox });
+      expect(await pageLog(page)).toEqual(['chosen']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it.each([
+    { movesOutOfView: true, fieldsFilled: 0, selectedValue: '' },
+    { movesOutOfView: false, fieldsFilled: 1, selectedValue: 'replacement' },
+  ])(
+    'checks the form select before retrying by label when movesOutOfView is $movesOutOfView',
+    async ({ movesOutOfView, fieldsFilled, selectedValue }) => {
+      const page = await open('/viewport-form-select');
+      try {
+        const ctx = await context(page, { explore: { viewportOnly: true } });
+        const [form] = groupForms(await discoverElements(page, true), ['save']);
+        const select = page.locator('select');
+        await select.evaluate((el, move) => {
+          el.innerHTML =
+            '<option value="">Choose</option><option value="replacement">original</option>';
+          if (move) {
+            setTimeout(() => {
+              el.style.transform = 'translateY(150vh)';
+            }, 200);
+          }
+        }, movesOutOfView);
+        expect(await fillAndSubmit(ctx, form!)).toMatchObject({ submitted: true, fieldsFilled });
+        expect(await select.inputValue()).toBe(selectedValue);
+        expect(await pageLog(page)).toEqual(['submitted']);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
   it('rejects covered and off-screen candidates and clicks after an explicit scroll', async () => {
     const page = await open('/viewport');

@@ -67,12 +67,20 @@ async function fillField(
         await loc.setChecked(field.kind === 'radio' ? true : !!v.checked, checkOptions);
         break;
       }
-      case 'select':
+      case 'select': {
         if (!v.value) return false;
-        await loc.selectOption({ value: v.value }, { timeout: t }).catch(async () => {
-          await loc.selectOption({ label: v.value }, { timeout: t }).catch(() => {});
-        });
+        const selectedByValue = await loc
+          .selectOption({ value: v.value }, { timeout: t })
+          .catch(() => null);
+        if (selectedByValue !== null) break;
+        const selectIsUnreachable = viewportOnly && !(await isControlVisible(loc, t));
+        if (selectIsUnreachable) return false;
+        const selectedByLabel = await loc
+          .selectOption({ label: v.value }, { timeout: t })
+          .catch(() => null);
+        if (viewportOnly && selectedByLabel === null) return false;
         break;
+      }
       case 'contenteditable': {
         await loc.click(pointer);
         const shouldSkipEditor = viewportOnly && !(await isFocusedAndVisible(loc, t));

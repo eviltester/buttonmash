@@ -477,11 +477,14 @@ export async function discoverElements(
  *  CSS engine pierces open shadow roots, so [data-bm-id] selectors resolve there. */
 export function locate(page: Page, selector: string, frameUrl?: string, frameIndex = 0): Locator {
   if (frameUrl) {
-    // Two iframes can load the same URL; the index tells them apart.
-    const f = page.frames().filter((fr) => fr.url() === frameUrl)[frameIndex];
+    const f = findFrame(page, frameUrl, frameIndex);
     if (f) return f.locator(selector).first();
   }
   return page.locator(selector).first();
+}
+
+export function findFrame(page: Page, url: string, index = 0): Frame | undefined {
+  return page.frames().filter((frame) => frame.url() === url)[index];
 }
 
 /** Position of `frame` among the page's frames that share its URL. */
