@@ -61,6 +61,22 @@ describe('discovery visibility', () => {
 });
 
 describe('discovery in iframes', () => {
+  it('includes an off-screen iframe in viewport mode after it is scrolled into view', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.setContent(
+        '<!doctype html><div style="height:150vh"></div><iframe srcdoc="<button>Inside frame</button>"></iframe>',
+      );
+      expect((await discoverElements(page)).map((el) => el.name)).toContain('Inside frame');
+      expect(await discoverElements(page, true)).toEqual([]);
+
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      expect((await discoverElements(page, true)).map((el) => el.name)).toContain('Inside frame');
+    } finally {
+      await page.close();
+    }
+  });
+
   // Each check is one Playwright's click makes too: a control in one of these
   // frames passes every test in its own document, and the click times out.
   it('skips controls in an iframe the page hides', async () => {

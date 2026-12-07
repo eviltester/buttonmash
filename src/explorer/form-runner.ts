@@ -16,6 +16,7 @@ import type { ActionContext } from './actions';
 import { locate } from './discover';
 import { valueForField } from './field-values';
 import { assertUncovered } from './hit-test';
+import { isControlVisible, isFocusedAndVisible } from './viewport-input';
 
 export interface FormResult {
   submitted: boolean;
@@ -44,30 +45,41 @@ async function fillField(
 ): Promise<boolean> {
   const { page, cfg } = ctx;
   const t = cfg.budget.interactionTimeoutMs;
+  const viewportOnly = cfg.explore.viewportOnly;
+  const pointer = { timeout: t, scroll: viewportOnly ? 'none' : 'auto' } as const;
+  const fieldWasOutsideViewport = viewportOnly && field.inViewport === false;
+  if (fieldWasOutsideViewport) return false;
   const loc = locate(page, field.selector, field.frameUrl, field.frameIndex);
   const v = valueForField(ctx.runId, field, attempt);
   try {
+    const fieldIsUnreachable = viewportOnly && !(await isControlVisible(loc, t));
+    if (fieldIsUnreachable) return false;
     switch (field.kind) {
       case 'file':
         return false; // never upload
       case 'checkbox':
-      case 'radio':
-        await assertUncovered(loc, field.label || field.name || field.kind, t);
-        await loc.setChecked(field.kind === 'radio' ? true : !!v.checked, {
-          timeout: t,
-          force: true,
-        });
+      case 'radio': {
+        const checkOptions = viewportOnly
+          ? { ...pointer, force: false }
+          : { ...pointer, force: true };
+        if (checkOptions.force)
+          await assertUncovered(loc, field.label || field.name || field.kind, t);
+        await loc.setChecked(field.kind === 'radio' ? true : !!v.checked, checkOptions);
         break;
+      }
       case 'select':
         if (!v.value) return false;
         await loc.selectOption({ value: v.value }, { timeout: t }).catch(async () => {
           await loc.selectOption({ label: v.value }, { timeout: t }).catch(() => {});
         });
         break;
-      case 'contenteditable':
-        await loc.click({ timeout: t });
+      case 'contenteditable': {
+        await loc.click(pointer);
+        const shouldSkipEditor = viewportOnly && !(await isFocusedAndVisible(loc, t));
+        if (shouldSkipEditor) return false;
         await loc.pressSequentially(v.value.slice(0, 500), { timeout: t });
         break;
+      }
       default:
         await loc.fill(v.value.slice(0, 2000), { timeout: t });
     }
@@ -84,21 +96,46 @@ async function fillField(
  * form was likely submitted); null means the page could not be read, so the
  * submit is not counted as a success.
  */
-async function invalidCount(ctx: ActionContext, form: FormDescriptor): Promise<number | null> {
+async function invalidCount(
+  ctx: ActionContext,
+  form: FormDescriptor,
+  submit: Locator,
+): Promise<number | null> {
+  let nativeFormIsInvalid: boolean | null = null;
+  const canCheckNativeForm =
+    ctx.cfg.explore.viewportOnly &&
+    form.submit?.isSubmit === true &&
+    (await submit.count().catch(() => 0)) > 0;
+  if (canCheckNativeForm) {
+    nativeFormIsInvalid = await submit
+      .evaluate(
+        (el: HTMLButtonElement | HTMLInputElement) => {
+          const owner = el.form;
+          if (!owner) return null;
+          const skipsNativeValidation = el.formNoValidate || owner.noValidate;
+          return !skipsNativeValidation && owner.matches(':invalid');
+        },
+        undefined,
+        { timeout: 2_000 },
+      )
+      .catch(() => null);
+    if (nativeFormIsInvalid) return 1;
+  }
+
+  const checkNativeFieldValidity = nativeFormIsInvalid === null;
   let n = 0;
   for (const f of form.fields) {
     const loc = locate(ctx.page, f.selector, f.frameUrl, f.frameIndex);
     try {
       if ((await loc.count()) === 0) continue;
       const invalid = await loc.evaluate(
-        (el) => {
+        (el, checkNativeField) => {
           const field = el as HTMLElement & { validity?: ValidityState };
-          return (
-            field.getAttribute('aria-invalid') === 'true' ||
-            (field.validity ? field.validity.valid === false : false)
-          );
+          const markedInvalidByApp = field.getAttribute('aria-invalid') === 'true';
+          if (markedInvalidByApp) return true;
+          return checkNativeField && field.validity?.valid === false;
         },
-        undefined,
+        checkNativeFieldValidity,
         { timeout: 2_000 },
       );
       if (invalid) n++;
@@ -131,18 +168,26 @@ async function pinSubmit(ctx: ActionContext, submit: ElementDescriptor): Promise
   return locate(ctx.page, `[data-bm-submit="${mark}"]`, submit.frameUrl, submit.frameIndex);
 }
 
-/**
- * Submit through the pinned control: a click, or, when something covers it, the
- * form's own requestSubmit with that control as the submitter. Never Enter in a
- * field: that submits through the form's default button, which can be a
- * different control (a "Delete" ahead of "Save").
- */
-async function submitVia(submit: Locator, timeout: number): Promise<boolean> {
+async function submitThroughPinnedControl(
+  submit: Locator,
+  timeout: number,
+  viewportOnly: boolean,
+): Promise<boolean> {
+  if (viewportOnly) {
+    const visible = await isControlVisible(submit, timeout).catch(() => false);
+    if (!visible) return false;
+  }
+
+  const clickOptions = viewportOnly
+    ? ({ noWaitAfter: false, scroll: 'none' } as const)
+    : ({ noWaitAfter: true, scroll: 'auto' } as const);
   const clicked = await submit
-    .click({ timeout, noWaitAfter: true })
+    .click({ timeout, ...clickOptions })
     .then(() => true)
     .catch(() => false);
   if (clicked) return true;
+  if (viewportOnly) return false;
+
   return submit
     .evaluate(
       (el) => {
@@ -191,6 +236,7 @@ export async function fillAndSubmit(ctx: ActionContext, form: FormDescriptor): P
 
   // Fields to fill: all required + a seeded fraction of optional.
   const fields = [...form.fields]
+    .filter((f) => ctx.reachableFormControls?.has(f.fp) ?? true)
     .filter((f) => f.kind !== 'file' || !opts.skipFileUploads)
     .sort((a, b) => (a.required === b.required ? a.fp.localeCompare(b.fp) : a.required ? -1 : 1));
 
@@ -218,7 +264,12 @@ export async function fillAndSubmit(ctx: ActionContext, form: FormDescriptor): P
       return result;
     }
 
-    if (!(await submitVia(submit, cfg.budget.interactionTimeoutMs))) {
+    const submitStarted = await submitThroughPinnedControl(
+      submit,
+      cfg.budget.interactionTimeoutMs,
+      cfg.explore.viewportOnly,
+    );
+    if (!submitStarted) {
       result.abandoned = true;
       result.reason = 'submit control not reachable';
       return result;
@@ -230,7 +281,7 @@ export async function fillAndSubmit(ctx: ActionContext, form: FormDescriptor): P
       result.submitted = true;
       return result;
     }
-    const invalid = await invalidCount(ctx, form);
+    const invalid = await invalidCount(ctx, form, submit);
     if (invalid === null) {
       result.reason = 'could not read the form after submitting';
       return result;
@@ -239,12 +290,13 @@ export async function fillAndSubmit(ctx: ActionContext, form: FormDescriptor): P
       result.submitted = true;
       return result;
     }
-    // else: validation failed — loop to repair with escalated values
+    const skipBlankSubmitRetry = cfg.explore.viewportOnly && filled === 0;
+    if (skipBlankSubmitRetry) break;
   }
 
   ctx.recorder.add(
     'form-validation',
-    `form not accepted after ${maxAttempts} attempts: ${form.submit?.name || form.formKey}`,
+    `form not accepted after ${result.retries + 1} attempts: ${form.submit?.name || form.formKey}`,
     {
       severity: 'low',
     },

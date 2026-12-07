@@ -349,7 +349,10 @@ export default defineConfig({
   // Auto-crawl is on by default; `routes` are optional hints for pages nothing
   // links to (e.g. a deep editor). The crawl discovers everything else.
   // routes: ['/dashboard', '/settings/billing'],
-  explore: { crawl: true },
+  explore: {
+    crawl: true,
+    // viewportOnly: true,
+  },
 
   guardrails: {
     // allowedOrigins: ['https://staging.example.com'], // defaults to target origin
@@ -389,6 +392,17 @@ Every pattern field (path guards, ignore patterns, custom rules, `safeNames`,
 is a config error: silently dropping a `blockedPathPatterns` entry would remove
 a guard. `allowedOrigins` entries are reduced to their origin, so a trailing
 slash or capital letters can't make one match nothing.
+
+### Viewport-only exploration
+
+Set `explore.viewportOnly: true` to select controls with a visible, unobstructed
+point in the current viewport. Pointer actions use Playwright's no-scroll mode,
+and input uses the existing fill and typing operations after a visibility check.
+Wheel actions can reveal more controls. Automatic form completion fills visible
+fields and can try a reachable submit button even when no fields were filled.
+The browser may scroll to a field that fails validation. Configured login scripts
+run as setup with standard Playwright actions. The default allows Playwright to
+scroll controls into view.
 
 ### Common CLI flags
 

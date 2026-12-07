@@ -49,6 +49,30 @@ function finding(dedupKey: string, severity: Finding['severity'] = 'high'): Find
 }
 
 describe('baseline comparison', () => {
+  it('compares older reports with viewport mode disabled and distinguishes enabled mode', () => {
+    const config = { seed: 'ci', explore: { crawl: false } };
+    const baseline: BaselineSnapshot = {
+      source: 'previous.json',
+      findings: [summary('fixed')],
+      complete: true,
+      toolVersion: '0.5.0',
+      comparisonKey: baselineComparisonKey(config),
+    };
+    const currentConfig = { ...config, explore: { ...config.explore, viewportOnly: false } };
+    const classified = compareWithBaseline([], baseline, {
+      currentConfig,
+      currentToolVersion: '0.5.0',
+      complete: true,
+    });
+
+    expect(classified.comparison.comparable).toBe(true);
+    expect(classified.comparison.resolvedFindings.map((item) => item.dedupKey)).toEqual(['fixed']);
+    expect(
+      baselineComparisonKey({ ...config, explore: { ...config.explore, viewportOnly: true } }),
+    ).not.toBe(baseline.comparisonKey);
+    expect(currentConfig.explore.viewportOnly).toBe(false);
+  });
+
   it('classifies new, existing, and resolved findings by stable dedup key', () => {
     const current = [finding('same'), finding('new')];
     const config = { target: 'https://example.test', browser: 'chromium', seed: 'ci' };

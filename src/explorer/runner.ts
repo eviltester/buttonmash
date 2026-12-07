@@ -534,7 +534,9 @@ export async function runButtonmash(cfg: ResolvedConfig): Promise<RunButtonmashR
       const signalsBefore = recorder.count();
       // Discover and act with the smallest possible gap between them, so the
       // chosen element's selector can't go stale before we classify + execute.
-      const elements = await discoverElements(page);
+      const viewportOnly = cfg.explore.viewportOnly;
+      const discovered = await discoverElements(page, viewportOnly);
+      const elements = viewportOnly ? discovered.filter((el) => el.inViewport) : discovered;
       const stateHash = stateFingerprint(
         url,
         elements.map((e) =>
@@ -545,10 +547,10 @@ export async function runButtonmash(cfg: ResolvedConfig): Promise<RunButtonmashR
       explorer.markState(stateHash);
       sinceNew = newState ? 0 : sinceNew + 1;
 
-      // Controls that already timed out on this page stay in the state hash but
-      // are never picked again; a page left with none of them is done.
       const reachable = explorer.reachable(nUrl, elements);
-      if (reachable.length === 0) {
+      const canScrollToMoreControls = viewportOnly && cfg.explore.weights.scroll > 0;
+      const shouldMoveOn = reachable.length === 0 && !canScrollToMoreControls;
+      if (shouldMoveOn) {
         if (!(await moveOn())) {
           termination = crawlDone();
           break;
@@ -562,8 +564,26 @@ export async function runButtonmash(cfg: ResolvedConfig): Promise<RunButtonmashR
       // and reach deep editors) or normal explore. Construct only when forms are
       // enabled, a fresh create-surface exists, the global record cap allows, and
       // a seeded coin says so — otherwise fall through to today's behavior.
+      const trackViewportFormReachability = viewportOnly && cfg.explore.forms.enabled;
+      const reachableFormControls = trackViewportFormReachability
+        ? new Set(explorer.reachable(nUrl, discovered).map((el) => el.fp))
+        : undefined;
+      const controlsForFormClassification = viewportOnly ? discovered : reachable;
       const forms = cfg.explore.forms.enabled
-        ? groupForms(reachable, cfg.explore.forms.createVerbs)
+        ? groupForms(controlsForFormClassification, cfg.explore.forms.createVerbs).filter(
+            (form) => {
+              if (!reachableFormControls) return true;
+              if (cfg.explore.forms.submit) {
+                const submitIsReachable =
+                  form.submit?.inViewport === true && reachableFormControls.has(form.submit.fp);
+                return submitIsReachable;
+              }
+              const hasReachableField = form.fields.some(
+                (field) => field.inViewport && reachableFormControls.has(field.fp),
+              );
+              return hasReachableField;
+            },
+          )
         : [];
       let plan: ReturnType<typeof planAction> | undefined;
       let chosenForm: ReturnType<typeof explorer.chooseForm>;
@@ -582,7 +602,16 @@ export async function runButtonmash(cfg: ResolvedConfig): Promise<RunButtonmashR
         const el = explorer.choose(stateHash, reachable);
         plan = gatePlan(planAction(rng, cfg, el), cfg, recorder);
       }
-      const ctx: ActionContext = { page, rng, cfg, runId: cfg.seed, step: i, state, recorder };
+      const ctx: ActionContext = {
+        page,
+        rng,
+        cfg,
+        runId: cfg.seed,
+        step: i,
+        state,
+        recorder,
+        reachableFormControls,
+      };
 
       let navigated = false;
       // Stamped before the action: the signals it causes (a click handler's

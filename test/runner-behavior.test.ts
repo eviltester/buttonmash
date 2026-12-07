@@ -27,6 +27,10 @@ const PAGES: Record<string, string> = {
     '};</script>',
   '/freeze': '<button onclick="for(;;){}">Refresh</button>',
   '/login-page': '<form><input id="email"><button>Sign in</button></form>',
+  '/login-below-the-fold':
+    '<form action="/leaf" style="margin-top:150vh">' +
+    '<input id="user" required><input id="password" type="password" required>' +
+    '<button id="login">Sign in</button></form>',
   '/covered':
     '<button>Pen</button><button>Hand</button>' +
     '<div style="position:fixed;inset:0;z-index:10"></div>',
@@ -36,6 +40,44 @@ const PAGES: Record<string, string> = {
     '<button>Refresh</button><script>new WebSocket("ws://" + location.host + "/feed")</script>',
   '/hub': '<a href="/leaf">Leaf</a><a href="/leaf-two">Second leaf</a><button>Stay</button>',
   '/leaf': '<button>One</button>',
+  '/readonly-field': '<input readonly placeholder="Read only">',
+  '/form-after-timeout':
+    '<form onsubmit="event.preventDefault()">' +
+    '<input id="code" aria-label="Existing reference" readonly required value="pre-filled">' +
+    '<input required aria-label="Title" oninput="document.getElementById(\'code\').readOnly=false">' +
+    '<button>Save</button></form>',
+  '/form-without-available-fields':
+    '<form onsubmit="event.preventDefault()">' +
+    '<input id="code" aria-label="Existing reference" readonly required value="pre-filled">' +
+    '<button>Save</button></form>',
+  '/offscreen-submit':
+    '<form action="/leaf"><input required placeholder="Title">' +
+    '<div style="height:150vh"></div><button>Save</button></form>',
+  '/offscreen-fields':
+    '<form onsubmit="event.preventDefault()"><button>Save</button>' +
+    '<div style="height:150vh"></div><input name="description"></form>',
+  '/offscreen-fields-navigation':
+    '<form action="/form-destination"><button>Save</button>' +
+    '<div style="height:150vh"></div><input name="description"></form>',
+  '/form-destination': '<h1>Form accepted</h1>',
+  '/offscreen-required':
+    '<form action="/leaf"><button>Save</button>' +
+    '<div style="height:150vh"></div><input name="description" required></form>',
+  '/offscreen-payment':
+    '<form action="/leaf"><button>Save</button>' +
+    '<div style="height:150vh"></div><input autocomplete="cc-number"></form>',
+  '/below-the-fold':
+    '<h1>Controls farther down</h1><div style="height:100vh"></div><button>Reached by scrolling</button>',
+  '/hidden-option':
+    '<button role="combobox" onclick="document.getElementById(\'option\').hidden=false">Choose a value</button>' +
+    '<a id="option" role="option" href="/leaf" aria-hidden="true" hidden>Unavailable option</a>',
+  '/date-form':
+    '<form onsubmit="event.preventDefault()">' +
+    '<label>Date<input type="date" required></label>' +
+    '<label>Date and time<input type="datetime-local" required></label>' +
+    '<label>Month<input type="month" required></label>' +
+    '<label>Week<input type="week" required></label>' +
+    '<label>Time<input type="time" required></label><button>Save</button></form>',
 };
 
 const HOVER_ONLY = {
@@ -73,6 +115,10 @@ beforeAll(async () => {
     if (path === '/never.png') return; // the load event never fires
     const body = PAGES[path];
     res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
+    if (path === '/form-destination') {
+      setTimeout(() => res.end(body), 250);
+      return;
+    }
     res.end(body ? `<!doctype html><meta charset="utf-8"><body>${body}</body>` : 'no');
   });
   server.on('upgrade', (req, socket) => {
@@ -120,6 +166,165 @@ describe('client-side routes into guarded paths', () => {
     expect(hits).not.toContain('POST /api/rebuild');
     expect(result.actions.filter((a) => a.url.endsWith('/admin'))).toEqual([]);
   }, 60_000);
+});
+
+describe('viewport-only runs', () => {
+  it.each([
+    { path: '/offscreen-fields', submitted: true },
+    { path: '/offscreen-required', submitted: false },
+  ])('tries the visible submit with no field data at $path', async ({ path, submitted }) => {
+    const result = await run(path, {
+      explore: { viewportOnly: true, weights: HOVER_ONLY, forms: { weight: 1 } },
+      budget: { maxActions: 1 },
+    });
+    expect(result.actions[0]).toMatchObject({
+      kind: 'submit-form',
+      target: 'Save',
+      fieldsFilled: 0,
+      submitted,
+      retries: 0,
+      value: submitted ? '0 fields → created' : '0 fields (rejected)',
+    });
+    expect(result.stats.recordsCreated).toBe(Number(submitted));
+  });
+
+  it('records a blank submission that navigates after a delayed response', async () => {
+    const result = await run('/offscreen-fields-navigation', {
+      explore: { viewportOnly: true, weights: HOVER_ONLY, forms: { weight: 1 } },
+      budget: { maxActions: 1 },
+    });
+    expect(result.actions[0]).toMatchObject({
+      kind: 'submit-form',
+      target: 'Save',
+      fieldsFilled: 0,
+      submitted: true,
+      navigated: true,
+    });
+    expect(result.stats.recordsCreated).toBe(1);
+  });
+
+  it('classifies an off-screen payment field before attempting the visible submit', async () => {
+    const result = await run('/offscreen-payment', {
+      explore: { viewportOnly: true, weights: HOVER_ONLY, forms: { weight: 1 } },
+      budget: { maxActions: 1 },
+    });
+    expect(result.actions[0]?.kind).toBe('scroll');
+    expect(result.stats.recordsCreated).toBe(0);
+  });
+
+  it('fills visible fields when the off-screen submit button is disabled by configuration', async () => {
+    const result = await run('/offscreen-submit', {
+      explore: { viewportOnly: true, forms: { weight: 1, submit: false } },
+      budget: { maxActions: 1 },
+    });
+    expect(result.actions[0]).toMatchObject({
+      kind: 'submit-form',
+      fieldsFilled: 1,
+      submitted: false,
+    });
+  });
+
+  it('stops retrying a visible field after its input action times out', async () => {
+    const result = await run('/readonly-field', {
+      explore: { viewportOnly: true, weights: { ...HOVER_ONLY, hover: 0, type: 100 } },
+      budget: { maxActions: 3, interactionTimeoutMs: 250 },
+    });
+    expect(result.actions).toHaveLength(1);
+    expect(result.actions[0]).toMatchObject({ kind: 'type', target: 'Read only' });
+    expect(result.actions[0]?.error).toMatch(/locator\.fill: Timeout/);
+  });
+
+  it.each([
+    {
+      path: '/form-after-timeout',
+      nextAction: { kind: 'submit-form', fieldsFilled: 1, submitted: true },
+    },
+    {
+      path: '/form-without-available-fields',
+      nextAction: { kind: 'submit-form', fieldsFilled: 0, submitted: true },
+    },
+  ])('respects earlier field timeouts at $path', async ({ path, nextAction }) => {
+    const result = await run(path, {
+      seed: 'check-31',
+      explore: {
+        viewportOnly: true,
+        fuzzInputs: false,
+        weights: { ...HOVER_ONLY, hover: 1, type: 100 },
+        forms: { weight: 0.5 },
+      },
+      budget: { maxActions: 2, interactionTimeoutMs: 300 },
+    });
+    expect(result.actions[0]).toMatchObject({ kind: 'type', target: 'Existing reference' });
+    expect(result.actions[0]?.error).toMatch(/locator\.fill: Timeout/);
+    expect(result.actions[1]).toMatchObject(nextAction);
+  });
+
+  it('fills and submits visible date and time fields', async () => {
+    const result = await run('/date-form', {
+      explore: { viewportOnly: true, forms: { weight: 1 } },
+      budget: { maxActions: 1 },
+    });
+    expect(result.actions[0]).toMatchObject({
+      kind: 'submit-form',
+      fieldsFilled: 5,
+      submitted: true,
+    });
+    expect(result.stats.recordsCreated).toBe(1);
+    expect(result.run.exitCode).toBe(0);
+  });
+
+  it('records an unavailable option as a skip even when low findings fail the run', async () => {
+    const result = await run('/hidden-option', {
+      failOn: 'low',
+      explore: { viewportOnly: true, weights: { ...HOVER_ONLY, hover: 0, select: 100 } },
+      budget: { maxActions: 1 },
+    });
+    expect(result.actions[0]).toMatchObject({
+      kind: 'select',
+      navigated: false,
+      value: 'combobox option#0 (skipped: option is hidden, inert or outside the viewport)',
+    });
+    expect(result.actions[0]?.error).toBeUndefined();
+    expect(result.findings).toEqual([]);
+    expect(result.run.exitCode).toBe(0);
+  });
+
+  it('runs configured login before applying viewport-only exploration', async () => {
+    const result = await run('/leaf', {
+      auth: {
+        loginScript: {
+          url: '/login-below-the-fold',
+          usernameSelector: '#user',
+          passwordSelector: '#password',
+          submitSelector: '#login',
+          username: 'test-user',
+          password: 'test-password',
+          successUrl: '/leaf',
+        },
+      },
+      explore: { viewportOnly: true, weights: HOVER_ONLY },
+      budget: { maxActions: 2 },
+    });
+    expect(result.run.exitCode).toBe(0);
+    expect(result.actions.map((action) => action.target)).toContain('One');
+  });
+
+  it('keeps exploring by wheel when the viewport has no controls', async () => {
+    const result = await run('/below-the-fold', {
+      explore: {
+        viewportOnly: true,
+        forms: { enabled: false },
+        weights: { ...HOVER_ONLY, click: 100, hover: 0, scroll: 10 },
+      },
+      budget: { throttleMs: 80 },
+    });
+    const reached = result.actions.findIndex((action) => action.target === 'Reached by scrolling');
+    expect(result.actions[0]?.kind).toBe('scroll');
+    expect(reached).toBeGreaterThan(0);
+    expect(result.actions[reached]?.kind).toBe('click');
+    expect(result.actions[reached]?.error).toBeUndefined();
+    expect(result.resolvedConfig?.explore).toMatchObject({ viewportOnly: true });
+  });
 });
 
 describe('a frozen renderer', () => {

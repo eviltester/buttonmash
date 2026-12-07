@@ -112,6 +112,7 @@ const ExploreSchema = z
     /** Probability of a purely random move vs. a coverage-guided one (0..1). */
     epsilon: z.number().min(0).max(1).default(0.15),
     weights: ActionWeightsSchema,
+    viewportOnly: z.boolean().default(false),
     /** Fuzz text inputs with the safe corpus. */
     fuzzInputs: z.boolean().default(true),
     /** How states are de-duplicated. 'structural' (default) ignores visible

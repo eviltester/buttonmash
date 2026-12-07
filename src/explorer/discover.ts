@@ -51,8 +51,13 @@ interface Collected {
  *  `frames` are this document's <iframe> elements: a control inside one is out
  *  of reach when the iframe is hidden, inert, or behind a modal, however it
  *  looks from its own document. */
-function collect(arg: { selector: string; framePrefix: string; frames: Element[] }): Collected {
-  const { selector, framePrefix } = arg;
+function collect(arg: {
+  selector: string;
+  framePrefix: string;
+  frames: Element[];
+  viewportOnly: boolean;
+}): Collected {
+  const { selector, framePrefix, viewportOnly } = arg;
 
   /** Parent in the flat tree: across a shadow root to its host. */
   const composedParent = (n: Element): Element | null =>
@@ -84,6 +89,25 @@ function collect(arg: { selector: string; framePrefix: string; frames: Element[]
     );
   };
 
+  const hasViewportHitPoint = (e: Element): boolean => {
+    const isNotRendered =
+      e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false;
+    if (isNotRendered) return false;
+    const root = e.getRootNode() as Document | ShadowRoot;
+    for (const rect of e.getClientRects()) {
+      const left = Math.max(0, rect.left);
+      const top = Math.max(0, rect.top);
+      const right = Math.min(window.innerWidth, rect.right);
+      const bottom = Math.min(window.innerHeight, rect.bottom);
+      const clippedRectIsEmpty = left >= right || top >= bottom;
+      if (clippedRectIsEmpty) continue;
+      const hit = root.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+      const hitsControl = hit !== null && (hit === e || e.contains(hit));
+      if (hitsControl) return true;
+    }
+    return false;
+  };
+
   // An open modal dialog makes the rest of the page unreachable, so only the
   // top one's controls are offered. A native modal (showModal) sits in the top
   // layer above any aria-modal overlay; among several of a kind, the last found
@@ -110,6 +134,18 @@ function collect(arg: { selector: string; framePrefix: string; frames: Element[]
     for (let n: Element | null = e; n; n = composedParent(n)) if (n === modal) return true;
     return false;
   };
+
+  function isReachableFrame(frame: Element): boolean {
+    const frameIsReachable = isVisible(frame) && reachable(frame);
+    if (!frameIsReachable) return false;
+    if (viewportOnly) {
+      const rect = frame.getBoundingClientRect();
+      const frameIntersectsViewport =
+        rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight;
+      return frameIntersectsViewport;
+    }
+    return true;
+  }
 
   const structuralPath = (e: Element): string => {
     const parts: string[] = [];
@@ -264,6 +300,7 @@ function collect(arg: { selector: string; framePrefix: string; frames: Element[]
         (el.getAttribute('formmethod') || el.form?.getAttribute('method') || '').toUpperCase() ||
         undefined,
       disabled: el.disabled === true,
+      ...(viewportOnly ? { inViewport: hasViewportHitPoint(el) } : {}),
       formKey: scopeKey(el),
       isSubmit,
       ...(isFormField
@@ -311,7 +348,7 @@ function collect(arg: { selector: string; framePrefix: string; frames: Element[]
   };
   visit(document, false);
   w.__bmSeq = bm;
-  return { items: out, frames: arg.frames.map((f) => isVisible(f) && reachable(f)) };
+  return { items: out, frames: arg.frames.map(isReachableFrame) };
 }
 
 /**
@@ -376,7 +413,10 @@ function frameDepth(frame: Frame): number {
   return depth;
 }
 
-export async function discoverElements(page: Page): Promise<ElementDescriptor[]> {
+export async function discoverElements(
+  page: Page,
+  viewportOnly = false,
+): Promise<ElementDescriptor[]> {
   const main = page.mainFrame();
   // Same-origin child frames (embedded editors/forms/dashboards). Stable order.
   const mainOrigin = frameOrigin(page.url());
@@ -412,6 +452,7 @@ export async function discoverElements(page: Page): Promise<ElementDescriptor[]>
           selector: INTERACTIVE_SELECTOR,
           framePrefix: prefixes.get(f) ?? '',
           frames: children.map((c) => c.handle) as ElementHandle<Element>[],
+          viewportOnly,
         }),
         f === main ? 8_000 : 5_000,
         f === main ? 'discover' : 'discover-frame',

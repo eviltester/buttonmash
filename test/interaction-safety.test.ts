@@ -5,7 +5,7 @@
  */
 import { createServer, type Server } from 'node:http';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright';
 
 import { loadConfig } from '../src/config/load';
@@ -62,6 +62,41 @@ const PAGES: Record<string, string> = {
     'b.onclick=()=>parent.log(b.textContent);' +
     "addEventListener('DOMContentLoaded',()=>document.body.append(b));</script>",
   '/text-input': '<input id="title" placeholder="Title"><input id="qty" type="number">',
+  '/viewport':
+    '<button onclick="log(\'top\')">At the top</button>' +
+    '<div style="position:relative;width:240px"><button>Covered button</button>' +
+    '<span style="position:absolute;inset:0;background:white"></span></div>' +
+    '<div style="height:150vh"></div><button onclick="log(\'bottom\')">Below the fold</button>',
+  '/viewport-submit':
+    '<form onsubmit="event.preventDefault(); log(\'submitted\')">' +
+    "<input required onclick=\"log('clicked input')\" oninput=\"document.getElementById('save').style.marginTop='150vh'\">" +
+    '<button id="save">Save</button></form>',
+  '/viewport-select':
+    '<div style="height:150vh"></div><select aria-label="Choose a value">' +
+    '<option value="first">First</option><option value="second">Second</option></select>',
+  '/viewport-frame':
+    '<iframe style="display:block;width:400px" src="/viewport-frame-fields"></iframe>' +
+    '<div id="cover" style="position:fixed;z-index:1;top:0;left:0;width:260px;height:120px"></div>',
+  '/viewport-frame-fields':
+    '<input placeholder="Frame field"><select aria-label="Frame select">' +
+    '<option>First</option><option>Second</option></select>' +
+    '<button style="position:absolute;left:280px;top:8px" onclick="parent.log(\'frame click\')">Available</button>',
+  '/viewport-editor':
+    '<form onsubmit="event.preventDefault(); log(\'submitted\')">' +
+    '<div id="editor" contenteditable aria-label="Editor" aria-required="true" style="height:30px" ' +
+    'onclick="this.blur(); this.style.marginTop=\'150vh\'"></div><button>Save</button></form>',
+  '/viewport-readonly':
+    '<form onsubmit="event.preventDefault(); log(\'submitted\')">' +
+    '<input name="code" required readonly value="Existing value">' +
+    '<input name="title" required><button>Save</button></form>',
+  '/viewport-optional':
+    '<form onsubmit="event.preventDefault(); log(\'submitted\')">' +
+    '<input id="notes" name="notes"><button>Save</button></form>',
+  '/viewport-hidden-required':
+    '<form onsubmit="event.preventDefault(); log(\'submitted\')"><button>Save</button>' +
+    '<div style="height:150vh"></div>' +
+    '<input name="required" required style="display:none" oninvalid="log(\'invalid\')">' +
+    '<input name="notes"></form>',
   '/formaction':
     '<form action="/save" method="post"><input name="n">' +
     '<button formaction="/account/delete" aria-label="x">x</button></form>',
@@ -285,4 +320,292 @@ describe('typing', () => {
     expect(result.value).toMatch(/^[a-z0-9 ]+$/i);
     await page.close();
   });
+});
+
+describe('viewport-only exploration', () => {
+  it('skips fields covered by a parent page overlay and uses them once uncovered', async () => {
+    const page = await open('/viewport-frame');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true, fuzzInputs: false } }, {
+        int: () => 1,
+      } as unknown as Rng);
+      const field = await element(page, 'Frame field');
+      const select = await element(page, 'Frame select');
+      const fieldLoc = locate(page, field.selector, field.frameUrl, field.frameIndex);
+      const selectLoc = locate(page, select.selector, select.frameUrl, select.frameIndex);
+      const available = (await discoverElements(page, true)).find((el) => el.name === 'Available');
+      expect(available?.inViewport).toBe(true);
+      await executeAction(ctx, { kind: 'click', el: available });
+      expect(await pageLog(page)).toEqual(['frame click']);
+
+      expect((await executeAction(ctx, { kind: 'type', el: field })).value).toMatch(/^skipped:/);
+      expect((await executeAction(ctx, { kind: 'select', el: select })).value).toMatch(/^skipped:/);
+      expect(await fieldLoc.inputValue()).toBe('');
+      expect(await selectLoc.inputValue()).toBe('First');
+
+      await page.locator('#cover').evaluate((el) => el.remove());
+      await executeAction(ctx, { kind: 'type', el: field });
+      await executeAction(ctx, { kind: 'select', el: select });
+      expect(await fieldLoc.inputValue()).toBe('buttonmash 1');
+      expect(await selectLoc.inputValue()).toBe('Second');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('skips an off-screen select and picks an option once it is in view', async () => {
+    const page = await open('/viewport-select');
+    try {
+      const secondOption = { int: () => 1 } as unknown as Rng;
+      const ctx = await context(page, { explore: { viewportOnly: true } }, secondOption);
+      const el = await element(page, 'Choose a value');
+
+      const skipped = await executeAction(ctx, { kind: 'select', el });
+      expect(skipped.value).toBe('skipped: control is hidden, inert or outside the viewport');
+      expect(await page.locator(el.selector).inputValue()).toBe('first');
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await executeAction(ctx, { kind: 'select', el });
+      expect(await page.locator(el.selector).inputValue()).toBe('second');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('rejects covered and off-screen candidates and clicks after an explicit scroll', async () => {
+    const page = await open('/viewport');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } });
+      const bottom = await element(page, 'Below the fold');
+      const discovered = await discoverElements(page, true);
+      expect(discovered.filter((el) => el.inViewport).map((el) => el.name)).toEqual(['At the top']);
+      const skipped = await executeAction(ctx, { kind: 'click', el: bottom });
+      expect(skipped.value).toBe('skipped: control is hidden, inert or outside the viewport');
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(await pageLog(page)).toEqual([]);
+
+      await page.mouse.wheel(0, 2_000);
+      await page.waitForFunction(() => window.scrollY > 0);
+      expect(
+        (await discoverElements(page, true)).find((el) => el.fp === bottom.fp)?.inViewport,
+      ).toBe(true);
+      await executeAction(ctx, { kind: 'click', el: bottom });
+      expect(await pageLog(page)).toEqual(['bottom']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('fills a visible field without clicking it', async () => {
+    const page = await open('/text-input');
+    try {
+      await page.locator('#title').evaluate((el) => {
+        el.addEventListener('click', () => document.getElementById('qty')?.focus());
+      });
+      const ctx = await context(page, { explore: { viewportOnly: true, fuzzInputs: false } });
+      await executeAction(ctx, { kind: 'type', el: await element(page, 'Title') });
+      expect(await page.locator('#title').inputValue()).toBe('buttonmash 1');
+      expect(await page.locator('#title').evaluate((el) => el === document.activeElement)).toBe(
+        true,
+      );
+      expect(await page.locator('#qty').inputValue()).toBe('');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it.each(['type', 'submit-form'] as const)('skips a moved editor during %s', async (kind) => {
+    const page = await open('/viewport-editor');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true, fuzzInputs: false } });
+      const elements = await discoverElements(page, true);
+      const el = elements.find((el) => el.name === 'Editor');
+      const [form] = groupForms(elements);
+      const result = await executeAction(ctx, kind === 'type' ? { kind, el } : { kind, form });
+      expect(result.value).toMatch(/skipped/);
+      expect(await page.locator('#editor').textContent()).toBe('');
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(await pageLog(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('submits with a prefilled read-only required field', async () => {
+    const page = await open('/viewport-readonly');
+    try {
+      const ctx = await context(page, {
+        explore: { viewportOnly: true },
+        budget: { interactionTimeoutMs: 250 },
+      });
+      const [form] = groupForms(await discoverElements(page, true));
+      expect(await fillAndSubmit(ctx, form!)).toMatchObject({ submitted: true, fieldsFilled: 1 });
+      expect(await pageLog(page)).toEqual(['submitted']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it.each(['covered', 'off-screen'])('skips a %s field before generating input', async (state) => {
+    const page = await open('/text-input');
+    try {
+      const el = await element(page, 'Title');
+      await page.locator('#title').evaluate((field, state) => {
+        if (state === 'off-screen') {
+          (field as HTMLElement).style.marginTop = '150vh';
+          return;
+        }
+        const cover = document.createElement('div');
+        cover.style.cssText = 'position:fixed;inset:0;z-index:10';
+        document.body.append(cover);
+      }, state);
+      const pick = vi.fn((values: readonly string[]) => values.at(-1)!);
+      const ctx = await context(page, { explore: { viewportOnly: true } }, {
+        pick,
+      } as unknown as Rng);
+      const result = await executeAction(ctx, { kind: 'type', el });
+      expect(result.value).toBe('skipped: control is hidden, inert or outside the viewport');
+      expect(pick).not.toHaveBeenCalled();
+      expect(ctx.state.pendingCanaries.size).toBe(0);
+      expect(await page.locator('#title').inputValue()).toBe('');
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('sends key actions only to the control already focused', async () => {
+    const page = await open('/viewport');
+    try {
+      await page.locator('span').evaluate((el) => el.remove());
+      const pick = vi.fn(() => 'Enter');
+      const ctx = await context(page, { explore: { viewportOnly: true } }, {
+        pick,
+      } as unknown as Rng);
+      const top = await element(page, 'At the top');
+      const covered = await element(page, 'Covered button');
+      await page.locator(top.selector).focus();
+
+      const skipped = await executeAction(ctx, { kind: 'key', el: covered });
+      expect(skipped.value).toBe('skipped: target not focused');
+      expect(pick).not.toHaveBeenCalled();
+      expect(await pageLog(page)).toEqual([]);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+      await executeAction(ctx, { kind: 'key', el: top });
+      expect(await pageLog(page)).toEqual(['top']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it.each([
+    { change: 'focus', reason: 'target not focused' },
+    { change: 'visibility', reason: 'control is no longer reachable' },
+  ])('skips Enter if $change changes while inspecting the form', async ({ change, reason }) => {
+    const page = await open('/enter-search');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } }, {
+        pick: () => 'Enter',
+      } as unknown as Rng);
+      const el = await element(page, 'Search');
+      await page.locator('#q').focus();
+      await page.locator('form').evaluate((form: HTMLFormElement, change) => {
+        const elements = form.elements;
+        const other = document.createElement('input');
+        document.addEventListener('keydown', (event) =>
+          (window as unknown as { log: (m: string) => void }).log(event.key),
+        );
+        document.body.append(other);
+        Object.defineProperty(form, 'elements', {
+          get() {
+            if (change === 'focus') other.focus();
+            else form.style.transform = 'translateY(150vh)';
+            return elements;
+          },
+        });
+      }, change);
+      const result = await executeAction(ctx, { kind: 'key', el });
+      expect(result.value).toBe(`Enter (skipped: ${reason})`);
+      expect(await pageLog(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('does not submit a form when its submit button moves out of view', async () => {
+    const page = await open('/viewport-submit');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true } });
+      const [form] = groupForms(await discoverElements(page, true));
+      expect(form?.submit?.inViewport).toBe(true);
+      const result = await fillAndSubmit(ctx, form!);
+      expect(result.fieldsFilled).toBe(1);
+      expect(result.submitted).toBe(false);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(await pageLog(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('submits without filling a field that moves out of view after discovery', async () => {
+    const page = await open('/viewport-optional');
+    try {
+      const ctx = await context(page, {
+        explore: { viewportOnly: true, forms: { fillOptionalProbability: 1 } },
+      });
+      const [form] = groupForms(await discoverElements(page, true));
+      expect(form?.fields[0]?.inViewport).toBe(true);
+      await page.locator('#notes').evaluate((el) => {
+        el.style.transform = 'translateY(150vh)';
+      });
+      expect(await fillAndSubmit(ctx, form!)).toMatchObject({
+        submitted: true,
+        fieldsFilled: 0,
+      });
+      expect(await page.locator('#notes').inputValue()).toBe('');
+      expect(await pageLog(page)).toEqual(['submitted']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it.each([
+    { hidden: true, bypass: 'none' },
+    { hidden: true, bypass: 'form' },
+    { hidden: false, bypass: 'form' },
+    { hidden: false, bypass: 'button' },
+  ])(
+    'honors native validation with hidden=$hidden and bypass=$bypass',
+    async ({ hidden, bypass }) => {
+      const page = await open('/viewport-hidden-required');
+      try {
+        const ctx = await context(page, { explore: { viewportOnly: true } });
+        await page.locator('form').evaluate(
+          (el: HTMLFormElement, { hidden, bypass }) => {
+            if (!hidden) el.querySelector<HTMLInputElement>('input[required]')!.style.display = '';
+            el.noValidate = bypass === 'form';
+            el.querySelector<HTMLButtonElement>('button')!.formNoValidate = bypass === 'button';
+          },
+          { hidden, bypass },
+        );
+        const [form] = groupForms(await discoverElements(page, true));
+        expect(form?.fields.map((field) => field.name)).toEqual(
+          hidden ? ['notes'] : ['required', 'notes'],
+        );
+        const accepted = bypass !== 'none';
+        expect(await fillAndSubmit(ctx, form!)).toMatchObject({
+          submitted: accepted,
+          abandoned: false,
+          fieldsFilled: 0,
+          retries: 0,
+        });
+        expect(await pageLog(page)).toEqual([accepted ? 'submitted' : 'invalid']);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 });

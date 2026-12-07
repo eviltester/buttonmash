@@ -21,6 +21,7 @@ import { fillAndSubmit, formIsUnsafe } from './form-runner';
 import { FUZZ_KEYS, fuzzValue, numericFuzzValue } from './fuzz';
 import { assertUncovered } from './hit-test';
 import { pathGuardReason } from './route-guard';
+import { isControlVisible, isFocusedAndVisible, isFocusedControl } from './viewport-input';
 
 /** Action kinds that carry a tunable weight (everything except 'submit-form',
  *  which the runner elects explicitly rather than via weighted random pick). */
@@ -47,6 +48,7 @@ export interface ActionContext {
   step: number;
   state: DetectorState;
   recorder: SignalRecorder;
+  reachableFormControls?: ReadonlySet<string>;
 }
 
 export interface Plan {
@@ -311,6 +313,11 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
   }
 
   const opTimeout = cfg.budget.interactionTimeoutMs;
+  const viewportOnly = cfg.explore.viewportOnly;
+  const pointer = { timeout: opTimeout, scroll: viewportOnly ? 'none' : 'auto' } as const;
+  const hoverAndCheckOptions = viewportOnly
+    ? { ...pointer, force: false }
+    : { ...pointer, force: true };
   const urlBefore = page.url();
   const result: ActionResult = {
     kind: plan.kind,
@@ -324,15 +331,21 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
 
   await withDeadline(
     (async () => {
+      const targetIsUnreachable =
+        viewportOnly && loc !== null && !(await isControlVisible(loc, opTimeout));
+      if (targetIsUnreachable) {
+        result.value = 'skipped: control is hidden, inert or outside the viewport';
+        return;
+      }
       switch (plan.kind) {
         case 'click':
-          if (loc) await loc.click({ timeout: opTimeout, force: false, noWaitAfter: true });
+          if (loc) await loc.click({ ...pointer, force: false, noWaitAfter: true });
           break;
         case 'dblclick':
-          if (loc) await loc.dblclick({ timeout: opTimeout, noWaitAfter: true });
+          if (loc) await loc.dblclick({ ...pointer, noWaitAfter: true });
           break;
         case 'hover':
-          if (loc) await loc.hover({ timeout: opTimeout, force: true });
+          if (loc) await loc.hover(hoverAndCheckOptions);
           break;
         case 'type':
           if (loc) {
@@ -351,7 +364,12 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
             if (plan.el?.editable) {
               // Let a failed click throw: a covered editor then gets skipped by
               // the runner instead of typed into through the layer on top.
-              await loc.click({ timeout: opTimeout });
+              await loc.click(pointer);
+              const shouldSkipEditor = viewportOnly && !(await isFocusedAndVisible(loc, opTimeout));
+              if (shouldSkipEditor) {
+                result.value = 'skipped: editor lost focus or is no longer reachable';
+                break;
+              }
               await loc.pressSequentially(text.slice(0, 2000), { timeout: opTimeout });
             } else {
               await loc.fill(text.slice(0, 2000), { timeout: opTimeout });
@@ -359,6 +377,12 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
           }
           break;
         case 'key': {
+          const viewportTargetIsUnfocused =
+            viewportOnly && !(await isFocusedControl(loc, opTimeout));
+          if (viewportTargetIsUnfocused) {
+            result.value = 'skipped: target not focused';
+            break;
+          }
           const key = rng.pick(FUZZ_KEYS);
           result.value = key;
           const risk = key === 'Enter' ? await implicitSubmitRisk(ctx, loc) : null;
@@ -371,8 +395,21 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
             result.value = `Enter (skipped: ${risk})`;
             break;
           }
-          if (loc) await loc.press(key, { timeout: opTimeout, noWaitAfter: true });
-          else await page.keyboard.press(key);
+          const shouldRecheckEnterTarget = viewportOnly && key === 'Enter';
+          if (shouldRecheckEnterTarget) {
+            const targetIsStillVisible = loc !== null && (await isControlVisible(loc, opTimeout));
+            if (!targetIsStillVisible) {
+              result.value = 'Enter (skipped: control is no longer reachable)';
+              break;
+            }
+            if (!(await isFocusedControl(loc, opTimeout))) {
+              result.value = 'Enter (skipped: target not focused)';
+              break;
+            }
+          }
+          const usePageKeyboard = viewportOnly || loc === null;
+          if (usePageKeyboard) await page.keyboard.press(key);
+          else await loc.press(key, { timeout: opTimeout, noWaitAfter: true });
           break;
         }
         case 'select':
@@ -386,7 +423,7 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
             } else {
               // Custom ARIA combobox/listbox: open it, then click a visible option
               // (often portal-rendered at the document root).
-              await loc.click({ timeout: opTimeout });
+              await loc.click(pointer);
               const options = page.locator(
                 '[role="option"]:visible, [role="menuitemradio"]:visible',
               );
@@ -394,10 +431,14 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
               if (oc > 0) {
                 const idx = rng.int(oc);
                 result.value = `combobox option#${idx}`;
-                await options
-                  .nth(idx)
-                  .click({ timeout: opTimeout })
-                  .catch(() => {});
+                const option = options.nth(idx);
+                const optionIsUnreachable =
+                  viewportOnly && !(await isControlVisible(option, opTimeout));
+                if (optionIsUnreachable) {
+                  result.value += ' (skipped: option is hidden, inert or outside the viewport)';
+                  break;
+                }
+                await option.click(pointer).catch(() => {});
               }
             }
           }
@@ -408,8 +449,9 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
             result.value = String(checked);
             // Forced so custom checkboxes (input hidden under its label) work;
             // the hit test keeps the forced click off anything lying on top.
-            await assertUncovered(loc, plan.el?.name || 'checkbox', opTimeout);
-            await loc.setChecked(checked, { timeout: opTimeout, force: true }).catch(() => {});
+            if (hoverAndCheckOptions.force)
+              await assertUncovered(loc, plan.el?.name || 'checkbox', opTimeout);
+            await loc.setChecked(checked, hoverAndCheckOptions).catch(() => {});
           }
           break;
         case 'scroll':

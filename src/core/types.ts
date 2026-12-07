@@ -61,6 +61,7 @@ export interface ElementDescriptor {
   formMethod?: string;
   /** True when discovery saw the element as disabled. */
   disabled?: boolean;
+  inViewport?: boolean;
   // --- form-field constraints (present for inputs/selects/textareas) ---
   required?: boolean;
   pattern?: string;
@@ -85,6 +86,7 @@ export interface ElementDescriptor {
 export interface FieldDescriptor {
   selector: string;
   fp: string;
+  inViewport?: boolean;
   kind:
     | 'text'
     | 'email'

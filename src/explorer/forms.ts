@@ -71,6 +71,7 @@ function toField(el: ElementDescriptor): FieldDescriptor | null {
   return {
     selector: el.selector,
     fp: el.fp,
+    ...(el.inViewport === undefined ? {} : { inViewport: el.inViewport }),
     kind,
     name: el.name || '',
     label: el.label || '',

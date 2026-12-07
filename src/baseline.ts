@@ -62,6 +62,10 @@ export function baselineComparisonKey(config: unknown): string | undefined {
   delete clone.logLevel;
   delete clone.configPath;
 
+  const explore = clone.explore as { viewportOnly?: unknown } | undefined;
+  const omitViewportDefaultForBaseline = explore?.viewportOnly === false;
+  if (omitViewportDefaultForBaseline) delete explore.viewportOnly;
+
   const baseline = clone.baseline as { identity?: unknown } | undefined;
   const identity = typeof baseline?.identity === 'string' ? baseline.identity : undefined;
   if (identity) clone.baseline = { identity };
