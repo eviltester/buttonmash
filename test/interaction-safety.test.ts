@@ -69,6 +69,8 @@ const PAGES: Record<string, string> = {
     '<div style="height:150vh"></div><button onclick="log(\'bottom\')">Below the fold</button>',
   '/viewport-submit':
     '<form onsubmit="event.preventDefault(); log(\'submitted\')">' +
+    // Translate Save so the focused input stays in place. A top margin on Save
+    // shifts the whole line and makes Firefox scroll the input back into view.
     "<input required onclick=\"log('clicked input')\" oninput=\"document.getElementById('save').style.transform='translateY(150vh)'\">" +
     '<button id="save">Save</button></form>',
   '/viewport-select':
