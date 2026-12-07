@@ -287,6 +287,9 @@ function collect(
         undefined,
       disabled: el.disabled === true,
       ...(inViewport === undefined ? {} : { inViewport }),
+      ...(viewportOnly && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
+        ? { readOnly: el.readOnly }
+        : {}),
       formKey: formKeyPrefix + scopeKey(el),
       isSubmit,
       ...(isFormField

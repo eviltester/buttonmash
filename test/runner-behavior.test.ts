@@ -238,14 +238,13 @@ describe('viewport-only runs', () => {
     });
   });
 
-  it('stops retrying a visible field after its input action times out', async () => {
+  it('leaves a visible read-only field alone when type is the only enabled action', async () => {
     const result = await run('/readonly-field', {
       explore: { viewportOnly: true, weights: { ...HOVER_ONLY, hover: 0, type: 100 } },
       budget: { maxActions: 3, interactionTimeoutMs: 250 },
     });
-    expect(result.actions).toHaveLength(1);
-    expect(result.actions[0]).toMatchObject({ kind: 'type', target: 'Read only' });
-    expect(result.actions[0]?.error).toMatch(/locator\.fill: Timeout/);
+    expect(result.actions).toEqual([]);
+    expect(result.findings).toEqual([]);
   });
 
   it.each([
@@ -257,21 +256,23 @@ describe('viewport-only runs', () => {
       path: '/form-without-available-fields',
       nextAction: { kind: 'submit-form', fieldsFilled: 0, submitted: true },
     },
-  ])('respects earlier field timeouts at $path', async ({ path, nextAction }) => {
-    const result = await run(path, {
-      seed: 'check-31',
-      explore: {
-        viewportOnly: true,
-        fuzzInputs: false,
-        weights: { ...HOVER_ONLY, hover: 1, type: 100 },
-        forms: { weight: 0.5 },
-      },
-      budget: { maxActions: 2, interactionTimeoutMs: 300 },
-    });
-    expect(result.actions[0]).toMatchObject({ kind: 'type', target: 'Existing reference' });
-    expect(result.actions[0]?.error).toMatch(/locator\.fill: Timeout/);
-    expect(result.actions[1]).toMatchObject(nextAction);
-  });
+  ])(
+    'leaves a field that was read-only at discovery alone at $path',
+    async ({ path, nextAction }) => {
+      const result = await run(path, {
+        seed: 'check-31',
+        explore: {
+          viewportOnly: true,
+          fuzzInputs: false,
+          weights: { ...HOVER_ONLY, hover: 1, type: 100 },
+          forms: { weight: 1 },
+        },
+        budget: { maxActions: 1, interactionTimeoutMs: 300 },
+      });
+      expect(result.actions[0]).toMatchObject(nextAction);
+      expect(result.findings).toEqual([]);
+    },
+  );
 
   it('fills and submits visible date and time fields', async () => {
     const result = await run('/date-form', {
@@ -360,6 +361,7 @@ describe('viewport-only runs', () => {
 
     expect(result.actions.map((action) => action.kind)).toEqual(Array(20).fill('scroll'));
     expect(hits.slice(hitsBefore)).toContain('POST /pane-scrolled');
+    expect(result.findings.map((finding) => finding.category)).not.toContain('blank-screen');
   });
 });
 

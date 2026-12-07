@@ -42,7 +42,13 @@ import {
 } from '../guardrails/fence';
 import { launchBrowser, createDeterministicContext } from '../session/browser';
 import { performScriptedLogin, validateStorageState } from '../session/auth';
-import { executeAction, gatePlan, planAction, type ActionContext } from './actions';
+import {
+  executeAction,
+  gatePlan,
+  hasEnabledElementAction,
+  planAction,
+  type ActionContext,
+} from './actions';
 import { collectLinks, discoverElements, drainNavLog } from './discover';
 import { groupForms } from './forms';
 import { Explorer } from './explorer';
@@ -600,8 +606,21 @@ export async function runButtonmash(cfg: ResolvedConfig): Promise<RunButtonmashR
         }
       }
       if (!plan) {
-        const el = explorer.choose(stateHash, reachable);
-        plan = gatePlan(planAction(rng, cfg, el), cfg, recorder);
+        const actionTargets = viewportOnly
+          ? reachable.filter((el) => hasEnabledElementAction(cfg, el))
+          : reachable;
+        const el = explorer.choose(stateHash, actionTargets);
+        const planned = planAction(rng, cfg, el);
+        if (!planned) {
+          if (!(await moveOn())) {
+            termination = crawlDone();
+            break;
+          }
+          depth = 0;
+          sinceNew = 0;
+          continue;
+        }
+        plan = gatePlan(planned, cfg, recorder);
       }
       const ctx: ActionContext = {
         page,

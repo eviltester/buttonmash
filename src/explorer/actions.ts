@@ -89,16 +89,25 @@ function isToggle(el: ElementDescriptor): boolean {
   );
 }
 
-function elementKinds(el: ElementDescriptor): WeightedKind[] {
+function elementKinds(el: ElementDescriptor, viewportOnly: boolean): WeightedKind[] {
   const kinds: WeightedKind[] = ['click', 'dblclick', 'hover', 'key'];
-  if (isTextEntry(el)) kinds.push('type');
+  const skipReadOnlyInput = viewportOnly && el.readOnly === true;
+  if (isTextEntry(el) && !skipReadOnlyInput) kinds.push('type');
   if (el.tag === 'select' || el.role === 'combobox') kinds.push('select');
   if (isToggle(el)) kinds.push('check');
   return kinds;
 }
 
+export function hasEnabledElementAction(cfg: ResolvedConfig, el: ElementDescriptor): boolean {
+  return elementKinds(el, cfg.explore.viewportOnly).some((kind) => cfg.explore.weights[kind] > 0);
+}
+
 /** Build a weighted action plan from a (possibly undefined) chosen element. */
-export function planAction(rng: Rng, cfg: ResolvedConfig, el?: ElementDescriptor): Plan {
+export function planAction(
+  rng: Rng,
+  cfg: ResolvedConfig,
+  el?: ElementDescriptor,
+): Plan | undefined {
   const w = cfg.explore.weights;
   const candidates: { item: Plan; weight: number }[] = [];
 
@@ -106,9 +115,15 @@ export function planAction(rng: Rng, cfg: ResolvedConfig, el?: ElementDescriptor
     candidates.push({ item: { kind }, weight: w[kind] });
   }
   if (el) {
-    for (const kind of elementKinds(el)) {
+    for (const kind of elementKinds(el, cfg.explore.viewportOnly)) {
       candidates.push({ item: { kind, el }, weight: w[kind] });
     }
+  }
+  // A zero-weight fallback can select an action the run disabled. Viewport-only
+  // exploration stops planning when this control has no enabled action.
+  if (cfg.explore.viewportOnly) {
+    const enabled = candidates.filter(({ weight }) => weight > 0);
+    return enabled.length > 0 ? rng.weightedPick(enabled) : undefined;
   }
   if (candidates.length === 0) return { kind: 'scroll' };
   return rng.weightedPick(candidates);
@@ -364,10 +379,20 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
           break;
         case 'type':
           if (loc) {
+            // A read-only field otherwise produces a driver timeout. Only
+            // viewportOnly skips a control that becomes read-only after discovery.
+            const canNoLongerType = viewportOnly && !(await loc.isEditable({ timeout: opTimeout }));
+            if (canNoLongerType) {
+              result.value = 'skipped: control is not editable';
+              break;
+            }
             let text: string;
+            const isNumberInput = plan.el?.tag === 'input' && plan.el.type === 'number';
             if (!cfg.explore.fuzzInputs) {
-              text = `buttonmash ${ctx.step}`;
-            } else if (plan.el?.tag === 'input' && plan.el.type === 'number') {
+              // The plain-text seed is invalid for a number input. Only
+              // viewportOnly uses a numeric seed here with fuzzing disabled.
+              text = viewportOnly && isNumberInput ? String(ctx.step) : `buttonmash ${ctx.step}`;
+            } else if (isNumberInput) {
               // A number input refuses non-numeric text outright.
               text = numericFuzzValue(rng);
             } else {

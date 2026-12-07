@@ -66,6 +66,7 @@ export interface ElementDescriptor {
   /** True when discovery saw the element as disabled. */
   disabled?: boolean;
   inViewport?: boolean;
+  readOnly?: boolean;
   // --- form-field constraints (present for inputs/selects/textareas) ---
   required?: boolean;
   pattern?: string;
@@ -92,6 +93,7 @@ export interface FieldDescriptor {
   actionSelector?: string;
   fp: string;
   inViewport?: boolean;
+  readOnly?: boolean;
   frameId?: number;
   kind:
     | 'text'

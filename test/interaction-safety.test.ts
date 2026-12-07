@@ -602,6 +602,18 @@ describe('viewport-only exploration', () => {
     }
   });
 
+  it('types a numeric value when viewport-only exploration runs without fuzzing', async () => {
+    const page = await open('/text-input');
+    try {
+      const ctx = await context(page, { explore: { viewportOnly: true, fuzzInputs: false } });
+      const qty = (await discoverElements(page, true)).find((el) => el.type === 'number');
+      await executeAction(ctx, { kind: 'type', el: qty });
+      expect(await page.locator('#qty').inputValue()).toBe('1');
+    } finally {
+      await page.close();
+    }
+  });
+
   it.each(['type', 'submit-form'] as const)('skips a moved editor during %s', async (kind) => {
     const page = await open('/viewport-editor');
     try {

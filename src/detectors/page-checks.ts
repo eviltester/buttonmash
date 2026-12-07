@@ -52,7 +52,11 @@ export interface PageCheckDeps {
 
 /** Runs in the browser, so it must not reference anything outside itself.
  *  Cheap structural snapshot for blank/broken-image/overlay. */
-function domCheck(): { blank: boolean; brokenImages: string[]; overlay: string | null } {
+function domCheck(viewportOnly: boolean): {
+  blank: boolean;
+  brokenImages: string[];
+  overlay: string | null;
+} {
   const body = document.body;
   const text = (body?.innerText || '').trim();
   const broken: string[] = [];
@@ -83,9 +87,22 @@ function domCheck(): { blank: boolean; brokenImages: string[]; overlay: string |
     const r = el.getBoundingClientRect();
     // Under 2px is a pixel or an sr-only clip; entirely left of or above the
     // page is a parked skip link.
-    if (r.width < 2 || r.height < 2 || r.right + scrollX <= 0 || r.bottom + scrollY <= 0) {
-      return false;
+    if (r.width < 2 || r.height < 2) return false;
+    let right = r.right + scrollX;
+    let bottom = r.bottom + scrollY;
+    const checkNestedScroll = viewportOnly && (right <= 0 || bottom <= 0);
+    // Scrolling inside a pane can put its content above the viewport without
+    // moving the document. Only viewportOnly accounts for nested scrolling here.
+    if (checkNestedScroll) {
+      const parentOf = (node: Element): Element | null =>
+        node.assignedSlot ?? node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null;
+      for (let parent = parentOf(el); parent; parent = parentOf(parent)) {
+        if (parent === document.scrollingElement) continue;
+        right += parent.scrollLeft;
+        bottom += parent.scrollTop;
+      }
     }
+    if (right <= 0 || bottom <= 0) return false;
     return (
       typeof el.checkVisibility !== 'function' ||
       el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
@@ -218,7 +235,11 @@ export async function runPageChecks(deps: PageCheckDeps, newState: boolean): Pro
   // 1. Cheap structural checks (every step).
   let dom: { blank: boolean; brokenImages: string[]; overlay: string | null };
   try {
-    dom = await withDeadline(page.evaluate(domCheck), 8_000, 'page-checks/dom');
+    dom = await withDeadline(
+      page.evaluate(domCheck, cfg.explore.viewportOnly),
+      8_000,
+      'page-checks/dom',
+    );
   } catch {
     return; // frozen/navigating page; the hang watchdog covers this
   }

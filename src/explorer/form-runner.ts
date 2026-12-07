@@ -47,8 +47,8 @@ async function fillField(
   const t = cfg.budget.interactionTimeoutMs;
   const viewportOnly = cfg.explore.viewportOnly;
   const pointer = { timeout: t, scroll: viewportOnly ? 'none' : 'auto' } as const;
-  const fieldWasOutsideViewport = viewportOnly && field.inViewport === false;
-  if (fieldWasOutsideViewport) return false;
+  const fieldWasUnavailable = viewportOnly && (field.inViewport === false || field.readOnly);
+  if (fieldWasUnavailable) return false;
   const root = controlRoot(page, field, viewportOnly);
   if (!root) return false;
   const loc = root.locator(controlSelector(field, viewportOnly)).first();
@@ -99,6 +99,7 @@ async function fillField(
         break;
       }
       default:
+        if (viewportOnly && !(await loc.isEditable({ timeout: t }))) return false;
         await loc.fill(v.value.slice(0, 2000), { timeout: t });
     }
     if (v.canary) addCanary(ctx.state, v.canary);

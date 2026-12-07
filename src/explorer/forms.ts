@@ -73,6 +73,7 @@ function toField(el: ElementDescriptor): FieldDescriptor | null {
     ...(el.actionSelector === undefined ? {} : { actionSelector: el.actionSelector }),
     fp: el.fp,
     ...(el.inViewport === undefined ? {} : { inViewport: el.inViewport }),
+    ...(el.readOnly === undefined ? {} : { readOnly: el.readOnly }),
     kind,
     name: el.name || '',
     label: el.label || '',

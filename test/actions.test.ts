@@ -5,7 +5,12 @@ import { loadConfig } from '../src/config/load';
 import { Rng } from '../src/core/rng';
 import type { ElementDescriptor } from '../src/core/types';
 import { SignalRecorder } from '../src/detectors/recorder';
-import { executeAction, type ActionContext } from '../src/explorer/actions';
+import {
+  executeAction,
+  hasEnabledElementAction,
+  planAction,
+  type ActionContext,
+} from '../src/explorer/actions';
 
 /** A page whose only control is covered: every click waits out its timeout. */
 function coveredPage(): Page {
@@ -61,4 +66,19 @@ describe('executeAction on a covered control', () => {
     const plan = { kind: 'type' as const, el: control({ editable: true }) };
     await expect(executeAction(await context(), plan)).rejects.toBeInstanceOf(errors.TimeoutError);
   });
+});
+
+it('plans only enabled viewport actions for a compatible control', async () => {
+  const { cfg, rng } = await context();
+  cfg.explore.viewportOnly = true;
+  for (const kind of Object.keys(cfg.explore.weights) as Array<keyof typeof cfg.explore.weights>) {
+    cfg.explore.weights[kind] = 0;
+  }
+  cfg.explore.weights.select = 100;
+
+  const option = control({ role: 'option' });
+  const combobox = control({ role: 'combobox' });
+  expect(hasEnabledElementAction(cfg, option)).toBe(false);
+  expect(planAction(rng, cfg, option)).toBeUndefined();
+  expect(planAction(rng, cfg, combobox)).toMatchObject({ kind: 'select', el: combobox });
 });
