@@ -21,7 +21,12 @@ import { fillAndSubmit, formIsUnsafe } from './form-runner';
 import { FUZZ_KEYS, fuzzValue, numericFuzzValue } from './fuzz';
 import { assertUncovered } from './hit-test';
 import { pathGuardReason } from './route-guard';
-import { isControlVisible, isFocusedAndVisible, isFocusedControl } from './viewport-input';
+import {
+  isControlVisible,
+  isFocusedAndVisible,
+  isFocusedControl,
+  pressViewportKey,
+} from './viewport-input';
 
 /** Action kinds that carry a tunable weight (everything except 'submit-form',
  *  which the runner elects explicitly rather than via weighted random pick). */
@@ -504,6 +509,10 @@ export async function executeAction(ctx: ActionContext, plan: Plan): Promise<Act
               result.value = `${keyName} (skipped: target not focused)`;
               break;
             }
+            // Playwright's page keyboard can return while a form is still
+            // navigating. Wait without giving up the existing focus guard.
+            await pressViewportKey(page, key, opTimeout);
+            break;
           }
           const usePageKeyboard = viewportOnly || loc === null;
           if (usePageKeyboard) await page.keyboard.press(key);

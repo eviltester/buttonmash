@@ -724,6 +724,28 @@ describe('viewport-only exploration', () => {
     }
   });
 
+  it('waits for navigation when Enter submits the focused form field', async () => {
+    const page = await open('/enter-search');
+    try {
+      await page.route(
+        (url) => url.pathname === '/search',
+        async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          await route.fulfill({ contentType: 'text/html', body: '<h1>Search results</h1>' });
+        },
+      );
+      const alwaysEnter = { pick: () => 'Enter' } as unknown as Rng;
+      const ctx = await context(page, { explore: { viewportOnly: true } }, alwaysEnter);
+      await page.locator('#q').focus();
+
+      const action = await executeAction(ctx, { kind: 'key', el: await element(page, 'Search') });
+
+      expect(action).toMatchObject({ kind: 'key', value: 'Enter', navigated: true });
+    } finally {
+      await page.close();
+    }
+  });
+
   it.each([
     { change: 'focus', reason: 'target not focused' },
     { change: 'visibility', reason: 'control is no longer reachable' },

@@ -1,4 +1,4 @@
-import type { Locator } from 'playwright';
+import type { Frame, Locator, Page, Request } from 'playwright';
 import { withDeadline } from '../core/async';
 
 type Point = { x: number; y: number };
@@ -141,4 +141,51 @@ export async function isFocusedAndVisible(
   const hasFocus = await isFocusedControl(loc, timeout);
   if (!hasFocus) return false;
   return isControlVisible(loc, timeout, expectedSelector);
+}
+
+export async function pressViewportKey(page: Page, key: string, timeout: number): Promise<void> {
+  const mainFrame = page.mainFrame();
+  let navigationRequest: Request | undefined;
+  let resolveNavigationStart!: () => void;
+  let resolveNavigation!: () => void;
+  const navigationStart = new Promise<void>((resolve) => {
+    resolveNavigationStart = resolve;
+  });
+  const navigation = new Promise<void>((resolve) => {
+    resolveNavigation = resolve;
+  });
+  const rememberMainFrameNavigation = (request: Request) => {
+    if (!request.isNavigationRequest()) return;
+    try {
+      if (request.frame() !== mainFrame) return;
+    } catch {
+      return;
+    }
+    navigationRequest = request;
+    resolveNavigationStart();
+  };
+  const finishOnCommit = (frame: Frame) => {
+    if (frame === mainFrame) resolveNavigation();
+  };
+  const finishOnFailure = (request: Request) => {
+    if (request === navigationRequest) resolveNavigation();
+  };
+  page.on('request', rememberMainFrameNavigation);
+  page.on('framenavigated', finishOnCommit);
+  page.on('requestfailed', finishOnFailure);
+  try {
+    await page.keyboard.press(key);
+    // The request event can arrive after the browser acknowledges the key press.
+    const navigationStartWindow = Math.min(100, timeout);
+    await withDeadline(navigationStart, navigationStartWindow, 'keyboard navigation start').catch(
+      () => {},
+    );
+    if (navigationRequest) {
+      await withDeadline(navigation, timeout, 'keyboard navigation').catch(() => {});
+    }
+  } finally {
+    page.off('request', rememberMainFrameNavigation);
+    page.off('framenavigated', finishOnCommit);
+    page.off('requestfailed', finishOnFailure);
+  }
 }
